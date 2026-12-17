@@ -1,0 +1,24 @@
+# Build outputs
+build/
+*.apk
+*.idsig
+*.dex
+*.class
+
+# Signing keys (never commit)
+*.keystore
+*.jks
+keystore.properties
+
+# Voicebanks and other large / personal files
+*.zip
+*.uar
+*.ust
+*.sdp
+!samples/*.sde
+
+# OS / editor
+.DS_Store
+.idea/
+*.iml
+.vscode/

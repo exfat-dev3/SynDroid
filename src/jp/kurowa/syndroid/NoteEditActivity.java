@@ -1,0 +1,3374 @@
+package jp.kurowa.syndroid;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.media.*;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+
+public class NoteEditActivity extends Activity {
+    static final int REQ_BANK = 1, REQ_SDE = 2, REQ_WAV = 3, REQ_SDE_OUT = 4,
+        REQ_SDP_OUT = 5, REQ_SDP_IN = 6, REQ_UST_IN = 7, REQ_UST_OUT = 8;
+
+    static class Note {
+        double beat, len = 1; int midi; String lyric = "あ", flags = "";
+        // ピッチベンド制御点（ratio 0..1, cents）とビブラート
+        final List<PitchCurve.BendPoint> bend = new ArrayList<PitchCurve.BendPoint>();
+        final PitchCurve.Vibrato vibrato = new PitchCurve.Vibrato();
+        // ノート単位パラメータ上書き（NaN = エンジン設定のまま）
+        double intensity = Double.NaN, modulation = Double.NaN, velocity = Double.NaN;
+        double portamentoMs = Double.NaN;   // NaN = プロジェクト設定
+        double preutteranceMs = Double.NaN, overlapMs = Double.NaN; // UST上書き
+        final Envelope.Env env = new Envelope.Env();  // エンベロープ
+        Note(double b, int m, String l) { beat=b; midi=m; lyric=l; }
+        Note copy() {
+            Note n = new Note(beat, midi, lyric);
+            n.len = len; n.flags = flags;
+            for (PitchCurve.BendPoint p : bend)
+                n.bend.add(new PitchCurve.BendPoint(p.ratio, p.cents));
+            n.vibrato.on = vibrato.on;
+            n.vibrato.depthCents = vibrato.depthCents;
+            n.vibrato.periodMs = vibrato.periodMs;
+            n.vibrato.startPct = vibrato.startPct;
+            n.vibrato.fadeInPct = vibrato.fadeInPct;
+            n.vibrato.fadeOutPct = vibrato.fadeOutPct;
+            n.intensity = intensity; n.modulation = modulation; n.velocity = velocity;
+            n.portamentoMs = portamentoMs;
+            n.preutteranceMs = preutteranceMs; n.overlapMs = overlapMs;
+            n.env.attackMs = env.attackMs; n.env.decayMs = env.decayMs;
+            n.env.sustainPct = env.sustainPct; n.env.releaseMs = env.releaseMs;
+            return n;
+        }
+    }
+
+    /** Undo/Redo用スナップショット（ノート＋BPM＋拍子） */
+    static class Snapshot {
+        final List<Note> notes = new ArrayList<Note>();
+        String bpmText; int beatsPerBar; int selectedIndex; double portamentoMs;
+    }
+    Snapshot snapshot(String bpmText) {
+        Snapshot sn = new Snapshot();
+        for (Note n : notes) sn.notes.add(n.copy());
+        sn.bpmText = bpmText;
+        sn.beatsPerBar = beatsPerBar;
+        sn.portamentoMs = portamentoMs;
+        sn.selectedIndex = selected != null ? notes.indexOf(selected) : -1;
+        return sn;
+    }
+    Snapshot snapshot() { return snapshot(bpmField != null ? bpmField.getText().toString() : lastBpmText); }
+    /** 編集前に呼ぶ（未保存フラグも立てる） */
+    void pushHistory() { history.push(snapshot()); dirty = true; updateUndoButtons(); }
+    void restore(Snapshot sn) {
+        notes.clear();
+        for (Note n : sn.notes) notes.add(n.copy());
+        selected = sn.selectedIndex >= 0 && sn.selectedIndex < notes.size()
+            ? notes.get(sn.selectedIndex) : null;
+        multiSelection.clear();
+        beatsPerBar = sn.beatsPerBar;
+        portamentoMs = sn.portamentoMs;
+        dirty = true;
+        if (barButton != null) barButton.setText(beatsPerBar + "/4");
+        if (bpmField != null) bpmField.setText(sn.bpmText);
+        lastBpmText = sn.bpmText;
+        syncFields();
+        if (roll != null) roll.invalidate();
+        if (bendLane != null) bendLane.invalidate();
+        updateUndoButtons();
+    }
+    void doUndo() {
+        Snapshot sn = history.undo(snapshot());
+        if (sn != null) restore(sn);
+    }
+    void doRedo() {
+        Snapshot sn = history.redo(snapshot());
+        if (sn != null) restore(sn);
+    }
+    void updateUndoButtons() {
+        if (undoButton != null) {
+            undoButton.setEnabled(history.canUndo());
+            undoButton.setAlpha(history.canUndo() ? 1f : 0.35f);
+        }
+        if (redoButton != null) {
+            redoButton.setEnabled(history.canRedo());
+            redoButton.setAlpha(history.canRedo() ? 1f : 0.35f);
+        }
+    }
+
+    // ---------- サイン波プレビュー ----------
+    AudioTrack previewTrack;
+    int previewGen = 0;
+    void stopPreview() {
+        previewGen++;
+        if (previewTrack != null) {
+            try { previewTrack.stop(); } catch (Exception ignored) {}
+            previewTrack.release();
+            previewTrack = null;
+        }
+    }
+    void previewSine(int midi) {
+        if (playing) return;
+        stopPreview();
+        double freq = 440.0 * Math.pow(2, (midi - 69) / 12.0);
+        int sr = FaveEngine.SR;
+        int len = sr * 2 / 5;   // 0.4秒
+        short[] buf = new short[len];
+        for (int i = 0; i < len; i++) {
+            double t = (double)i / sr;
+            double env = 0.45 * Math.exp(-t / 0.13) * (1 - Math.exp(-t / 0.005));
+            buf[i] = (short)Math.round(Math.sin(2 * Math.PI * freq * t) * env * 32767);
+        }
+        int minBuf = AudioTrack.getMinBufferSize(sr,
+            AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+        final AudioTrack tr = new AudioTrack(AudioManager.STREAM_MUSIC, sr,
+            AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT,
+            Math.max(minBuf, buf.length * 2), AudioTrack.MODE_STATIC);
+        tr.write(buf, 0, buf.length);
+        previewTrack = tr;
+        final int gen = ++previewGen;
+        tr.play();
+        handler.postDelayed(new Runnable() {
+            public void run() {
+                if (gen == previewGen && previewTrack == tr) stopPreview();
+            }
+        }, 700);
+    }
+
+    void refreshLanguage(boolean english) {
+        Strings.save(this, english);
+        String bpmText = bpmField.getText().toString();
+        double bo = roll.beatOffset, tm = roll.topMidi;
+        buildUi();
+        bpmField.setText(bpmText);
+        lastBpmText = bpmText;
+        barButton.setText(beatsPerBar + "/4");
+        updateLoopButton();
+        playButton.setText(playing ? Strings.stop : Strings.play);
+        refreshBankLabel();
+        roll.beatOffset = bo; roll.topMidi = tm;
+        syncFields(); updateTimeLabel(); updateUndoButtons();
+        roll.invalidate(); bendLane.invalidate();
+    }
+
+    final List<Note> notes = new ArrayList<Note>();
+    Note selected;
+    // ツール
+    static final int TOOL_NOTE = 0, TOOL_SELECT = 1, TOOL_PEN = 2, TOOL_ERASER = 3;
+    int currentTool = TOOL_NOTE;
+    final Set<Note> multiSelection =
+        Collections.newSetFromMap(new IdentityHashMap<Note, Boolean>());
+    final List<Note> clipboard = new ArrayList<Note>();
+    Button[] toolButtons = new Button[4];
+    Voicebank bank;
+    final List<Sde> engines = new ArrayList<Sde>();
+    Sde currentEngine = Sde.builtin();
+
+    RollView roll;
+    BendLaneView bendLane;
+    TextView status, bankLabel, timeLabel;
+    EditText lyricField, flagsField, bpmField;
+    Button playButton, loopButton, barButton, bendRangeButton, undoButton, redoButton;
+    final History<Snapshot> history = new History<Snapshot>(50);
+    String lastBpmText = "120";
+    boolean loop = false;
+    int beatsPerBar = 4;
+    volatile boolean playing = false;
+    volatile boolean seekRequested = false;
+    volatile int seekSamplePos = 0;
+    volatile int playSamplePos = 0;
+    volatile double activeBpm = 120;   // 再生中レンダリングのBPM
+    double playheadBeat = 0;           // 再生ヘッド位置（拍）。停止中も保持
+    boolean scrubbing = false;         // ルーラーをドラッグ中
+    long manualScrollAt = 0;           // 手動スクロール直後は追従で引き戻さない
+    double lastTotalBeat = 0;
+    AudioTrack track;
+    final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    final Runnable timeUpdater = new Runnable() {
+        public void run() {
+            if (playing && !scrubbing) {
+                playheadBeat = playSamplePos / (double)FaveEngine.SR * activeBpm / 60.0;
+                followPlayhead();
+            }
+            updateTimeLabel();
+            if (roll != null) roll.invalidate();
+            if (bendLane != null) bendLane.invalidate();
+            if (playing) handler.postDelayed(this, 50);
+        }
+    };
+    void updateTimeLabel() {
+        if (timeLabel == null) return;
+        double sec = playing && !scrubbing
+            ? playSamplePos / (double)FaveEngine.SR
+            : playheadBeat * 60.0 / bpm();
+        timeLabel.setText(formatTime(sec));
+    }
+    /** 再生ヘッドが画面外に出たらページ送りで追従（手動スクロール直後は待つ） */
+    void followPlayhead() {
+        if (roll == null) return;
+        if (System.currentTimeMillis() - manualScrollAt < 3000) return;
+        if (playheadBeat >= roll.beatOffset + RollView.BEATS || playheadBeat < roll.beatOffset) {
+            roll.beatOffset = Math.floor(playheadBeat / RollView.BEATS) * RollView.BEATS;
+        }
+    }
+    /** ヘッドを指定拍へ移動。再生中ならその位置から再生し直す。 */
+    void seekToBeat(double beat) {
+        playheadBeat = Math.max(0, beat);
+        double b = playing ? activeBpm : bpm();
+        playSamplePos = (int)Math.round(playheadBeat * 60.0 / b * FaveEngine.SR);
+        if (playing) {
+            seekSamplePos = playSamplePos;
+            seekRequested = true;
+        }
+        updateTimeLabel();
+        if (roll != null) roll.invalidate();
+        if (bendLane != null) bendLane.invalidate();
+    }
+
+    // プロジェクト状態
+    String projectName = "Untitled";
+    String singerId = Singers.BUILTIN_ID, singerName = "";
+    double portamentoMs = 50;      // プロジェクト設定（0=OFF）
+    boolean dirty = false;         // 未保存の変更あり
+    boolean showPitchCurve = true;
+    Voicebank.ResolveMode aliasMode = Voicebank.ResolveMode.VCV_FIRST;
+    boolean lyricRomaji = false;   // 歌詞変換モード: false=Normal, true=a→あ
+    volatile int lastMissingCount = 0;  // 直近レンダリングで無音になったノート数
+    Params pendingSdeParams;       // 開発者GUIから.sde書き出しへ渡す値
+    final Map<String,double[]> builtinCache = new HashMap<String,double[]>();
+    final Map<String,FaveEngine.Frq> builtinFrq = new HashMap<String,FaveEngine.Frq>();
+
+    @Override protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        Strings.load(this);
+        loadEngines();
+        showPitchCurve = getSharedPreferences("syndroid", MODE_PRIVATE)
+            .getBoolean("showPitchCurve", true);
+        lyricRomaji = getSharedPreferences("syndroid", MODE_PRIVATE)
+            .getBoolean("lyricRomaji", false);
+        selected = null;
+        buildUi();
+        Intent intent = getIntent();
+        String sdpFile = intent != null ? intent.getStringExtra("sdpFile") : null;
+        if (sdpFile != null) {
+            loadSdpFile(new File(sdpFile));
+        } else {
+            if (intent != null) {
+                String pn = intent.getStringExtra("projectName");
+                if (pn != null && !pn.isEmpty()) projectName = pn;
+                String sid = intent.getStringExtra("singerId");
+                if (sid != null) singerId = sid;
+            }
+            refreshBankLabel();
+            if (!Singers.BUILTIN_ID.equals(singerId)) loadSinger(singerId, null);
+            dirty = false;
+            setStatus(Strings.statusEmpty);
+        }
+    }
+    int resId(String type, String name) {
+        return getResources().getIdentifier(name, type, getPackageName());
+    }
+    void showAnimated(AlertDialog d) {
+        if (d.getWindow() != null)
+            d.getWindow().setWindowAnimations(resId("style", "DialogAnim"));
+        d.show();
+    }
+    void refreshBankLabel() {
+        if (bankLabel == null) return;
+        String singer = bank != null ? bank.name
+            : Singers.BUILTIN_ID.equals(singerId) ? Strings.builtinSinger
+            : singerName;
+        bankLabel.setText(projectName + " / " + Strings.singer + ": " + singer
+            + (bank != null ? " (" + bank.aliasCount()
+                + (Strings.en ? " samples)" : "音)") : "")
+            + " / " + aliasModeLabel(aliasMode));
+    }
+    static String aliasModeLabel(Voicebank.ResolveMode m) {
+        switch (m) {
+            case CV_FIRST: return Strings.aliasCvFirst;
+            case VCV_ONLY: return Strings.aliasVcvOnly;
+            case CV_ONLY: return Strings.aliasCvOnly;
+            default: return Strings.aliasVcvFirst;
+        }
+    }
+    void setAliasMode(Voicebank.ResolveMode m) {
+        aliasMode = m;
+        dirty = true;
+        refreshBankLabel();
+        setStatus(Strings.aliasModeStatus(aliasModeLabel(m)));
+    }
+    /** シンガーを切り替えて音源を読み込む（内蔵なら bank=null） */
+    void loadSinger(final String id, final String nameHint) {
+        singerId = id;
+        if (Singers.BUILTIN_ID.equals(id)) {
+            bank = null; singerName = "";
+            refreshBankLabel();
+            setStatus(Strings.singerSelected(Strings.builtinSinger));
+            return;
+        }
+        setStatus(Strings.loadingBank);
+        new Thread(new Runnable() { public void run() {
+            try {
+                final Voicebank vb = Singers.loadBank(NoteEditActivity.this, id);
+                bank = vb; singerName = vb.name;
+                runOnUiThread(new Runnable() { public void run() {
+                    refreshBankLabel();
+                    setStatus(Strings.singerSelected(vb.name));
+                } });
+            } catch (Throwable e) { // OOM含め落とさない
+                bank = null; singerId = Singers.BUILTIN_ID; singerName = "";
+                runOnUiThread(new Runnable() { public void run() {
+                    refreshBankLabel();
+                    setStatus(nameHint != null
+                        ? Strings.singerNotFound(nameHint)
+                        : Strings.bankLoadFail(""));
+                } });
+            }
+        } }).start();
+    }
+    // ---------- .sdp プロジェクト ----------
+    Sdp.ProjectData toProjectData() {
+        Sdp.ProjectData p = new Sdp.ProjectData();
+        p.name = projectName;
+        p.bpm = bpm();
+        p.beatsPerBar = beatsPerBar;
+        p.singerId = singerId;
+        p.singerName = bank != null ? bank.name : singerName;
+        p.engineId = currentEngine.id;
+        p.portamentoMs = portamentoMs;
+        p.aliasMode = aliasMode.id;
+        for (Note n : notes) {
+            Sdp.NoteData nd = new Sdp.NoteData();
+            nd.beat = n.beat; nd.len = n.len; nd.midi = n.midi;
+            nd.lyric = n.lyric; nd.flags = n.flags;
+            nd.intensity = n.intensity; nd.modulation = n.modulation;
+            nd.velocity = n.velocity; nd.portamentoMs = n.portamentoMs;
+            nd.preutteranceMs = n.preutteranceMs; nd.overlapMs = n.overlapMs;
+            for (PitchCurve.BendPoint b : n.bend)
+                nd.bend.add(new PitchCurve.BendPoint(b.ratio, b.cents));
+            nd.vibrato.on = n.vibrato.on;
+            nd.vibrato.depthCents = n.vibrato.depthCents;
+            nd.vibrato.periodMs = n.vibrato.periodMs;
+            nd.vibrato.startPct = n.vibrato.startPct;
+            nd.vibrato.fadeInPct = n.vibrato.fadeInPct;
+            nd.vibrato.fadeOutPct = n.vibrato.fadeOutPct;
+            nd.env.attackMs = n.env.attackMs; nd.env.decayMs = n.env.decayMs;
+            nd.env.sustainPct = n.env.sustainPct; nd.env.releaseMs = n.env.releaseMs;
+            p.notes.add(nd);
+        }
+        return p;
+    }
+    void applyProjectData(Sdp.ProjectData p) {
+        stopPlay();
+        projectName = p.name;
+        beatsPerBar = p.beatsPerBar;
+        if (barButton != null) barButton.setText(beatsPerBar + "/4");
+        if (bpmField != null) bpmField.setText(
+            p.bpm == Math.floor(p.bpm) ? String.valueOf((long) p.bpm)
+                                       : String.valueOf(p.bpm));
+        lastBpmText = bpmField != null ? bpmField.getText().toString() : "120";
+        portamentoMs = p.portamentoMs;
+        aliasMode = Voicebank.ResolveMode.fromId(p.aliasMode);
+        for (Sde s : engines) if (s.id.equals(p.engineId)) {
+            currentEngine = s; saveEnginePref();
+        }
+        notes.clear();
+        for (Sdp.NoteData nd : p.notes) {
+            Note n = new Note(nd.beat, nd.midi, nd.lyric);
+            n.len = nd.len; n.flags = nd.flags;
+            n.intensity = nd.intensity; n.modulation = nd.modulation;
+            n.velocity = nd.velocity; n.portamentoMs = nd.portamentoMs;
+            n.preutteranceMs = nd.preutteranceMs; n.overlapMs = nd.overlapMs;
+            for (PitchCurve.BendPoint b : nd.bend)
+                n.bend.add(new PitchCurve.BendPoint(b.ratio, b.cents));
+            n.vibrato.on = nd.vibrato.on;
+            n.vibrato.depthCents = nd.vibrato.depthCents;
+            n.vibrato.periodMs = nd.vibrato.periodMs;
+            n.vibrato.startPct = nd.vibrato.startPct;
+            n.vibrato.fadeInPct = nd.vibrato.fadeInPct;
+            n.vibrato.fadeOutPct = nd.vibrato.fadeOutPct;
+            n.env.attackMs = nd.env.attackMs; n.env.decayMs = nd.env.decayMs;
+            n.env.sustainPct = nd.env.sustainPct; n.env.releaseMs = nd.env.releaseMs;
+            notes.add(n);
+        }
+        selected = null;
+        multiSelection.clear();
+        history.clear();
+        seekToStart();
+        syncFields(); updateUndoButtons();
+        if (roll != null) roll.invalidate();
+        if (bendLane != null) bendLane.invalidate();
+        // シンガー解決: ID → 名前 → 内蔵
+        Singers.Singer found = Singers.findById(this, p.singerId);
+        if (found == null) found = Singers.findByName(this, p.singerName);
+        if (found != null) {
+            loadSinger(found.id, null);
+        } else {
+            bank = null; singerId = Singers.BUILTIN_ID; singerName = "";
+            refreshBankLabel();
+            if (p.singerName != null && !p.singerName.isEmpty())
+                setStatus(Strings.singerNotFound(p.singerName));
+        }
+        dirty = false;
+    }
+    void loadSdpFile(final File f) {
+        setStatus(Strings.rendering);
+        new Thread(new Runnable() { public void run() {
+            try {
+                FileInputStream in = new FileInputStream(f);
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[65536]; int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                in.close();
+                byte[] bytes = bos.toByteArray();
+                final Sdp.ProjectData p = Ust.looksLikeUst(bytes)
+                    ? Ust.parse(bytes, f.getName().replaceAll("(?i)\\.ust$", ""))
+                    : Sdp.parse(bytes);
+                runOnUiThread(new Runnable() { public void run() {
+                    applyProjectData(p);
+                    setStatus(Strings.ustImported(p.notes.size()) + " / " + p.name);
+                } });
+            } catch (final Exception e) {
+                runOnUiThread(new Runnable() { public void run() {
+                    setStatus(Strings.projectOpenFail(e.getMessage()));
+                } });
+            }
+        } }).start();
+    }
+    /** スタート画面へ戻る（未保存なら警告） */
+    void backToStart() {
+        if (!dirty) { finishToStart(); return; }
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(Strings.unsavedTitle)
+            .setMessage(Strings.unsavedMessage)
+            .setPositiveButton(Strings.discardAndBack,
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dlg, int w) { finishToStart(); }
+                })
+            .setNegativeButton(Strings.cancel, null)
+            .create();
+        showAnimated(d);
+    }
+    void finishToStart() {
+        stopPlay(); stopPreview();
+        finish();
+        overridePendingTransition(resId("anim", "slide_in_left"),
+            resId("anim", "slide_out_right"));
+    }
+    @Override public void onBackPressed() { backToStart(); }
+
+    // ---------- UI ----------
+    Button btn(String text, View.OnClickListener l) {
+        Button b = new Button(this); b.setText(text); b.setOnClickListener(l);
+        b.setAllCaps(false); return b;
+    }
+    LinearLayout row(View... views) {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.HORIZONTAL);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        for (View v : views) l.addView(v);
+        return l;
+    }
+    TextView label(String t) { TextView v = new TextView(this); v.setText(t); return v; }
+
+    GradientDrawable roundBg(int color, int radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color); d.setCornerRadius(dp(radiusDp));
+        return d;
+    }
+    TextView menuLabel(String name, final int index) {
+        TextView v = new TextView(this);
+        v.setText(name); v.setTextColor(0xFFFFFFFF); v.setTextSize(15);
+        v.setPadding(dp(10), dp(10), dp(10), dp(10));
+        v.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View anchor) { showMenu(index, anchor); }
+        });
+        return v;
+    }
+    void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        // 1段目: 紫メニューバー（LineSynth風）
+        LinearLayout menuBar = new LinearLayout(this);
+        menuBar.setOrientation(LinearLayout.HORIZONTAL);
+        menuBar.setGravity(Gravity.CENTER_VERTICAL);
+        menuBar.setBackgroundColor(0xFF6200EE);
+        TextView logo = new TextView(this);
+        logo.setText("SynDroid"); logo.setTextColor(0xFFFFFFFF);
+        logo.setTextSize(18); logo.setTypeface(Typeface.DEFAULT_BOLD);
+        logo.setPadding(dp(12), dp(8), dp(6), dp(8));
+        menuBar.addView(logo);
+        String[] menus = {Strings.file, Strings.edit, Strings.project,
+            Strings.tools, Strings.help, Strings.settings};
+        for (int i = 0; i < menus.length; i++) menuBar.addView(menuLabel(menus[i], i));
+        HorizontalScrollView menuScroll = new HorizontalScrollView(this);
+        menuScroll.setBackgroundColor(0xFF6200EE);
+        menuScroll.setHorizontalScrollBarEnabled(false);
+        menuScroll.addView(menuBar);
+        root.addView(menuScroll);
+
+        // 2段目: トランスポート
+        bpmField = new EditText(this); bpmField.setText("120");
+        bpmField.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        bpmField.setWidth(dp(58)); bpmField.setTextSize(15);
+        bpmField.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            public void onFocusChange(View v, boolean hasFocus) {
+                if (!hasFocus) {
+                    String t = bpmField.getText().toString();
+                    if (!t.equals(lastBpmText)) {
+                        history.push(snapshot(lastBpmText));
+                        dirty = true;
+                        lastBpmText = t;
+                        updateUndoButtons();
+                    }
+                }
+            }
+        });
+        barButton = btn("4/4", new View.OnClickListener() {
+            public void onClick(View v) { toggleTimeSignature(); }
+        });
+        playButton = btn(Strings.play, new View.OnClickListener() {
+            public void onClick(View v) { if (playing) stopPlay(); else startPlay(); }
+        });
+        playButton.setTextColor(0xFFFFFFFF); playButton.setTextSize(16);
+        playButton.setBackground(roundBg(0xFFE91E63, 24));
+        playButton.setPadding(dp(20), dp(6), dp(20), dp(6));
+        loopButton = btn(Strings.loop, new View.OnClickListener() {
+            public void onClick(View v) { loop = !loop; updateLoopButton(); }
+        });
+        updateLoopButton();
+        timeLabel = label("00:00.000");
+        timeLabel.setTypeface(Typeface.MONOSPACE); timeLabel.setTextSize(16);
+        undoButton = btn(Strings.en ? "↩ Undo" : "↩", new View.OnClickListener() {
+            public void onClick(View v) { doUndo(); }
+        });
+        undoButton.setContentDescription(Strings.undo);
+        redoButton = btn(Strings.en ? "↪ Redo" : "↪", new View.OnClickListener() {
+            public void onClick(View v) { doRedo(); }
+        });
+        redoButton.setContentDescription(Strings.redo);
+        LinearLayout transport = row(barButton, label(" BPM"), bpmField,
+            btn("|◀", new View.OnClickListener() {
+                public void onClick(View v) { seekToStart(); }
+            }),
+            playButton, loopButton, timeLabel, undoButton, redoButton);
+        transport.setBackgroundColor(0xFFFFFFFF);
+        transport.setPadding(dp(6), dp(4), dp(6), dp(4));
+        HorizontalScrollView transportScroll = new HorizontalScrollView(this);
+        transportScroll.setHorizontalScrollBarEnabled(false);
+        transportScroll.addView(transport);
+        root.addView(transportScroll);
+
+        // ツールバー（ノート/選択/ピッチペン/消しゴム）
+        LinearLayout toolBar = new LinearLayout(this);
+        toolBar.setOrientation(LinearLayout.HORIZONTAL);
+        toolBar.setBackgroundColor(0xFFF3E5F5);
+        toolBar.setPadding(dp(6), dp(2), dp(6), dp(2));
+        String[] toolNames = {Strings.toolNote, Strings.toolSelect,
+            Strings.toolPitchPen, Strings.toolEraser};
+        for (int i = 0; i < 4; i++) {
+            final int tool = i;
+            toolButtons[i] = btn(toolNames[i], new View.OnClickListener() {
+                public void onClick(View v) { setTool(tool); }
+            });
+            toolBar.addView(toolButtons[i]);
+        }
+        root.addView(toolBar);
+        updateToolButtons();
+
+        roll = new RollView(this);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        root.addView(roll, rp);
+
+        // ピッチベンドレーン
+        bendRangeButton = btn("±200cent", new View.OnClickListener() {
+            public void onClick(View v) {
+                bendLane.rangeCents = bendLane.rangeCents == 200 ? 600
+                    : bendLane.rangeCents == 600 ? 1200 : 200;
+                bendRangeButton.setText("±" + bendLane.rangeCents + "cent");
+                bendLane.invalidate();
+            }
+        });
+        LinearLayout bendHeader = row(label(Strings.pitchBend), bendRangeButton,
+            btn(Strings.bendReset, new View.OnClickListener() {
+                public void onClick(View v) { resetBend(); }
+            }),
+            btn(Strings.properties, new View.OnClickListener() {
+                public void onClick(View v) { showNoteProperties(); }
+            }));
+        bendHeader.setBackgroundColor(0xFFF3E5F5);
+        root.addView(bendHeader);
+        bendLane = new BendLaneView(this);
+        root.addView(bendLane, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(84)));
+
+        // 編集行（スクロール・歌詞・フラグ・長さ・削除）
+        lyricField = new EditText(this); lyricField.setHint(Strings.lyricHint); lyricField.setWidth(dp(110));
+        flagsField = new EditText(this); flagsField.setHint(Strings.flagsHint); flagsField.setWidth(dp(110));
+        LinearLayout editRow = row(
+            btn("◀", new View.OnClickListener() { public void onClick(View v) { manualScrollAt = System.currentTimeMillis(); roll.beatOffset = Math.max(0, roll.beatOffset - 4); roll.invalidate(); bendLane.invalidate(); } }),
+            btn("▶", new View.OnClickListener() { public void onClick(View v) { manualScrollAt = System.currentTimeMillis(); roll.beatOffset += 4; roll.invalidate(); bendLane.invalidate(); } }),
+            btn(Strings.rangeUp, new View.OnClickListener() { public void onClick(View v) { roll.topMidi = Math.min(96, roll.topMidi + 12); roll.invalidate(); } }),
+            btn(Strings.rangeDown, new View.OnClickListener() { public void onClick(View v) { roll.topMidi = Math.max(60, roll.topMidi - 12); roll.invalidate(); } }),
+            label(Strings.lyric), lyricField, label(Strings.flags), flagsField,
+            btn(Strings.apply, new View.OnClickListener() { public void onClick(View v) { applyFields(); } }),
+            btn(Strings.lenMinus, new View.OnClickListener() { public void onClick(View v) {
+                if (selected != null) { pushHistory(); selected.len = Math.max(0.25, selected.len - 0.25); roll.invalidate(); bendLane.invalidate(); } } }),
+            btn(Strings.lenPlus, new View.OnClickListener() { public void onClick(View v) {
+                if (selected != null) {
+                    double nl = clampLenFor(selected, selected.len + 0.25);
+                    if (nl != selected.len) { pushHistory(); selected.len = nl; }
+                    else setStatus(Strings.lenClamped);
+                    roll.invalidate(); bendLane.invalidate(); } } }),
+            btn(Strings.deleteNote, new View.OnClickListener() { public void onClick(View v) { deleteSelected(); } })
+        );
+        HorizontalScrollView editScroll = new HorizontalScrollView(this);
+        editScroll.setHorizontalScrollBarEnabled(false);
+        editScroll.addView(editRow);
+        root.addView(editScroll);
+
+        bankLabel = label(Strings.bankBuiltin); bankLabel.setTextSize(12);
+        status = label(""); status.setTextSize(12);
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setPadding(dp(8), 0, dp(8), dp(4));
+        info.addView(bankLabel); info.addView(status);
+        root.addView(info);
+        setContentView(root);
+        syncFields();
+        updateUndoButtons();
+    }
+    void updateLoopButton() {
+        if (loopButton == null) return;
+        loopButton.setBackground(roundBg(loop ? 0xFFF8BBD0 : 0xFFEEEEEE, 18));
+        loopButton.setTextColor(loop ? 0xFFC2185B : 0xFF555555);
+    }
+    void setTool(int tool) {
+        currentTool = tool;
+        updateToolButtons();
+        if (roll != null) roll.invalidate();
+    }
+    void updateToolButtons() {
+        for (int i = 0; i < toolButtons.length; i++) {
+            if (toolButtons[i] == null) continue;
+            boolean active = i == currentTool;
+            toolButtons[i].setBackground(roundBg(active ? 0xFF6200EE : 0xFFEEEEEE, 14));
+            toolButtons[i].setTextColor(active ? 0xFFFFFFFF : 0xFF444444);
+        }
+    }
+    List<double[]> noteSpansMidi() {
+        List<double[]> list = new ArrayList<double[]>();
+        for (Note n : notes) list.add(new double[]{n.beat, n.len, n.midi});
+        return list;
+    }
+    void copySelection() {
+        clipboard.clear();
+        List<Note> src = new ArrayList<Note>();
+        if (!multiSelection.isEmpty()) src.addAll(multiSelection);
+        else if (selected != null) src.add(selected);
+        Collections.sort(src, new Comparator<Note>() {
+            public int compare(Note a, Note b) { return Double.compare(a.beat, b.beat); }
+        });
+        for (Note n : src) clipboard.add(n.copy());
+        if (clipboard.isEmpty()) { setStatus(Strings.selectNote); return; }
+        String msg = Strings.copiedCount(clipboard.size());
+        setStatus(msg); AppToast.show(this, msg);
+    }
+    void pasteClipboard() {
+        if (clipboard.isEmpty()) { setStatus(Strings.selectNote); return; }
+        List<double[]> clipSpans = new ArrayList<double[]>();
+        double minBeat = Double.POSITIVE_INFINITY;
+        for (Note n : clipboard) {
+            clipSpans.add(new double[]{n.beat, n.len, n.midi});
+            minBeat = Math.min(minBeat, n.beat);
+        }
+        double base = Math.round(playheadBeat * 4) / 4.0;
+        if (!ToolMath.pasteValid(noteSpansMidi(), clipSpans, base)) {
+            setStatus(Strings.pasteOverlap());
+            AppToast.showLong(this, Strings.pasteOverlap());
+            return;
+        }
+        pushHistory();
+        multiSelection.clear();
+        Note last = null;
+        for (Note c : clipboard) {
+            Note n = c.copy();
+            n.beat = c.beat - minBeat + base;
+            notes.add(n);
+            multiSelection.add(n);
+            last = n;
+        }
+        selected = last;
+        syncFields();
+        if (roll != null) roll.invalidate();
+        if (bendLane != null) bendLane.invalidate();
+        String msg = Strings.pastedCount(clipboard.size());
+        setStatus(msg); AppToast.show(this, msg);
+    }
+    void deleteMultiSelection() {
+        if (multiSelection.isEmpty()) { deleteSelected(); return; }
+        pushHistory();
+        notes.removeAll(multiSelection);
+        multiSelection.clear();
+        selected = null;
+        syncFields();
+        if (roll != null) roll.invalidate();
+        if (bendLane != null) bendLane.invalidate();
+    }
+    void toggleTimeSignature() {
+        pushHistory();
+        beatsPerBar = beatsPerBar == 4 ? 3 : 4;
+        if (barButton != null) barButton.setText(beatsPerBar + "/4");
+        if (roll != null) roll.invalidate();
+        setStatus(Strings.timeSig(beatsPerBar));
+    }
+    // ---------- ノート重なり判定（単旋律） ----------
+    List<double[]> spans() {
+        List<double[]> list = new ArrayList<double[]>();
+        for (Note n : notes) list.add(new double[]{n.beat, n.len});
+        return list;
+    }
+    boolean overlapsOthers(Note self, double beat, double len) {
+        return NoteLayout.overlaps(beat, len, spans(), notes.indexOf(self));
+    }
+    double clampLenFor(Note n, double desired) {
+        return NoteLayout.clampLength(n.beat, desired, spans(), notes.indexOf(n), 0.25);
+    }
+    void deleteSelected() {
+        if (!multiSelection.isEmpty()) { deleteMultiSelection(); return; }
+        if (selected != null) {
+            pushHistory();
+            notes.remove(selected); selected = null;
+            syncFields(); roll.invalidate(); bendLane.invalidate();
+        }
+    }
+    void confirmClear(final String title) {
+        new AlertDialog.Builder(this).setTitle(title)
+            .setMessage(Strings.clearMessage)
+            .setPositiveButton(Strings.delete, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    pushHistory();
+                    stopPlay(); notes.clear(); selected = null;
+                    syncFields(); seekToStart(); roll.invalidate(); bendLane.invalidate();
+                    setStatus(Strings.statusEmptyShort);
+                }
+            })
+            .setNegativeButton(Strings.cancel, null).show();
+    }
+    void showBpmDialog() {
+        final EditText input = new EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setText(bpmField.getText().toString());
+        new AlertDialog.Builder(this).setTitle("BPM")
+            .setView(input)
+            .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    String s = input.getText().toString().trim();
+                    if (!s.isEmpty() && !s.equals(lastBpmText)) {
+                        history.push(snapshot(lastBpmText));
+                        dirty = true;
+                        bpmField.setText(s);
+                        lastBpmText = s;
+                        updateUndoButtons();
+                    }
+                }
+            })
+            .setNegativeButton(Strings.cancel, null).show();
+    }
+    void showMenu(int menuIndex, View anchor) {
+        PopupMenu popup = new PopupMenu(this, anchor);
+        Menu m = popup.getMenu();
+        if (menuIndex == 0) {
+            m.add(0, 90, 0, Strings.newProjectBtn);
+            m.add(0, 91, 1, Strings.backToStart);
+            m.add(0, 5, 2, Strings.saveProject);
+            m.add(0, 6, 3, Strings.openProject);
+            m.add(0, 1, 4, Strings.loadBank);
+            m.add(0, 2, 5, Strings.loadSde);
+            m.add(0, 3, 6, Strings.exportWav);
+            m.add(0, 4, 7, Strings.exportSde);
+            m.add(0, 85, 8, Strings.importUst);
+            m.add(0, 84, 9, Strings.exportUst);
+        } else if (menuIndex == 1) {
+            MenuItem undoItem = m.add(0, 15, 0, Strings.undo);
+            undoItem.setEnabled(history.canUndo());
+            MenuItem redoItem = m.add(0, 16, 1, Strings.redo);
+            redoItem.setEnabled(history.canRedo());
+            m.add(0, 13, 2, Strings.noteProps);
+            m.add(0, 12, 3, Strings.applyLyricFlags);
+            m.add(0, 14, 4, Strings.resetBendSel);
+            m.add(0, 17, 5, Strings.bulkLyrics);
+            m.add(0, 80, 6, Strings.copySel);
+            m.add(0, 81, 7, Strings.pasteSel);
+            m.add(0, 82, 8, Strings.deleteSelNotes);
+            m.add(0, 10, 9, Strings.deleteSel);
+            m.add(0, 11, 10, Strings.deleteAll);
+        } else if (menuIndex == 2) {
+            m.add(0, 20, 0, Strings.newProjectBtn);
+            m.add(0, 22, 1, Strings.projectSettings);
+            m.add(0, 21, 2, Strings.bpmSetting);
+            m.add(0, 23, 3, Strings.backToStart);
+        } else if (menuIndex == 3) {
+            SubMenu sub = m.addSubMenu(Strings.engineSelect);
+            for (int i = 0; i < engines.size(); i++) {
+                Sde s = engines.get(i);
+                sub.add(0, 1000 + i, i, s.name
+                    + (Sde.BUILTIN_ID.equals(s.id) ? Strings.defaultMark : "")
+                    + (s == currentEngine ? " ✓" : ""));
+            }
+            SubMenu aliasSub = m.addSubMenu(Strings.aliasMode);
+            Voicebank.ResolveMode[] modes = Voicebank.ResolveMode.values();
+            for (int i = 0; i < modes.length; i++)
+                aliasSub.add(0, 1100 + i, i, aliasModeLabel(modes[i])
+                    + (modes[i] == aliasMode ? " ✓" : ""));
+            SubMenu lyricConvTool = m.addSubMenu(Strings.lyricConvert);
+            lyricConvTool.add(0, 62, 0, "Normal" + (!lyricRomaji ? " ✓" : ""));
+            lyricConvTool.add(0, 63, 1, "a→あ" + (lyricRomaji ? " ✓" : ""));
+            m.add(0, 83, 2, Strings.singerMaker);
+            // 試験運用機能: フラグONのときだけツールメニューに現れる
+            if (AppUi.expEnabled(this, Experimental.FLAG_RANDOM_NOTES))
+                m.add(0, 86, 3, Strings.expRandomNotes);
+            m.add(0, 2, 4, Strings.loadSde);
+            m.add(0, 30, 5, Strings.deleteEngine);
+        } else if (menuIndex == 4) {
+            m.add(0, 41, 0, Strings.usage);
+            m.add(0, 42, 1, Strings.releaseNotes);
+            m.add(0, 40, 2, Strings.info);
+        } else if (menuIndex == 5) {
+            MenuItem loopItem = m.add(0, 50, 0, Strings.loopPlay);
+            loopItem.setCheckable(true); loopItem.setChecked(loop);
+            MenuItem curveItem = m.add(0, 53, 1, Strings.showPitchCurve);
+            curveItem.setCheckable(true); curveItem.setChecked(showPitchCurve);
+            m.add(0, 51, 1, Strings.timeSigToggle(beatsPerBar));
+            m.add(0, 52, 2, Strings.resetRange);
+            SubMenu lang = m.addSubMenu(Strings.language);
+            lang.add(0, 60, 0, "日本語" + (!Strings.en ? " ✓" : ""));
+            lang.add(0, 61, 1, "English" + (Strings.en ? " ✓" : ""));
+            SubMenu lyricConv = m.addSubMenu(Strings.lyricConvert);
+            lyricConv.add(0, 62, 0, "Normal" + (!lyricRomaji ? " ✓" : ""));
+            lyricConv.add(0, 63, 1, "a→あ" + (lyricRomaji ? " ✓" : ""));
+            m.add(0, 42, 3, Strings.releaseNotes);
+            if (AppUi.devMode(this)) {
+                SubMenu dev = m.addSubMenu(Strings.dev);
+                dev.add(0, 70, 0, Strings.devInfo);
+                dev.add(0, 74, 1, Strings.devTestGui);
+                dev.add(0, 71, 2, Strings.devEngineTest);
+                dev.add(0, 72, 3, Strings.devSineTest);
+                dev.add(0, 73, 4, Strings.devClear);
+                // 試験運用機能（ON/OFFフラグ。ONでツールメニューに出る）
+                SubMenu exp = dev.addSubMenu(Strings.experimental);
+                MenuItem randomItem = exp.add(0, 75, 0, Strings.expRandomNotes);
+                randomItem.setCheckable(true);
+                randomItem.setChecked(getSharedPreferences("syndroid", MODE_PRIVATE)
+                    .getBoolean(Experimental.FLAG_RANDOM_NOTES, false));
+            }
+        }
+        popup.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
+            public boolean onMenuItemClick(MenuItem item) {
+                int id = item.getItemId();
+                if (id >= 1100) {
+                    int idx = id - 1100;
+                    Voicebank.ResolveMode[] modes = Voicebank.ResolveMode.values();
+                    if (idx < modes.length) setAliasMode(modes[idx]);
+                    return true;
+                }
+                if (id >= 1000) {
+                    int idx = id - 1000;
+                    if (idx < engines.size()) {
+                        Sde prev = currentEngine;
+                        currentEngine = engines.get(idx);
+                        // .sde選択中にTSURUへ切り替えたら、そのパラメータを
+                        // TSURUにも適用する（同項目に対応しているため）
+                        boolean applied = false;
+                        if (currentEngine.isTsuru() && !prev.isBuiltin()) {
+                            currentEngine.params = prev.params.copy();
+                            applied = true;
+                        }
+                        saveEnginePref();
+                        dirty = true;
+                        setStatus(applied ? Strings.sdeParamsApplied
+                            : Strings.engineStatus(currentEngine.name,
+                                currentEngine.version));
+                    }
+                    return true;
+                }
+                switch (id) {
+                    case 90: showNewProjectDialog(); break;
+                    case 91: backToStart(); break;
+                    case 42: AppUi.showReleaseNotes(NoteEditActivity.this); break;
+                    case 75: {
+                        boolean on = !getSharedPreferences("syndroid", MODE_PRIVATE)
+                            .getBoolean(Experimental.FLAG_RANDOM_NOTES, false);
+                        getSharedPreferences("syndroid", MODE_PRIVATE).edit()
+                            .putBoolean(Experimental.FLAG_RANDOM_NOTES, on).apply();
+                        setStatus(Strings.experimental + ": "
+                            + Strings.expRandomNotes + " " + (on ? "ON" : "OFF"));
+                        break;
+                    }
+                    case 86: showRandomNotesDialog(); break;
+                    case 5: createDoc(REQ_SDP_OUT, projectName + ".sdp",
+                                "application/octet-stream"); break;
+                    case 6:
+                        if (dirty) {
+                            AlertDialog d = new AlertDialog.Builder(NoteEditActivity.this)
+                                .setTitle(Strings.unsavedTitle)
+                                .setMessage(Strings.unsavedMessage)
+                                .setPositiveButton(Strings.openProjectBtn,
+                                    new DialogInterface.OnClickListener() {
+                                        public void onClick(DialogInterface dlg, int w) {
+                                            pick(REQ_SDP_IN);
+                                        }
+                                    })
+                                .setNegativeButton(Strings.cancel, null).create();
+                            showAnimated(d);
+                        } else pick(REQ_SDP_IN);
+                        break;
+                    case 1: pick(REQ_BANK); break;
+                    case 2: pick(REQ_SDE); break;
+                    case 3: createDoc(REQ_WAV, "syndroid.wav", "audio/wav"); break;
+                    case 4: createDoc(REQ_SDE_OUT, exportSde().id + ".sde", "application/octet-stream"); break;
+                    case 80: copySelection(); break;
+                    case 81: pasteClipboard(); break;
+                    case 82: deleteMultiSelection(); break;
+                    case 83: {
+                        Intent sm = new Intent(NoteEditActivity.this,
+                            SingerMakerActivity.class);
+                        startActivity(sm);
+                        overridePendingTransition(resId("anim", "slide_in_right"),
+                            resId("anim", "slide_out_left"));
+                        break;
+                    }
+                    case 84: createDoc(REQ_UST_OUT, projectName + ".ust",
+                                "application/octet-stream"); break;
+                    case 85:
+                        if (dirty) {
+                            AlertDialog d = new AlertDialog.Builder(NoteEditActivity.this)
+                                .setTitle(Strings.unsavedTitle)
+                                .setMessage(Strings.unsavedMessage)
+                                .setPositiveButton(Strings.importUst,
+                                    new DialogInterface.OnClickListener() {
+                                        public void onClick(DialogInterface dlg, int w) {
+                                            pick(REQ_UST_IN);
+                                        }
+                                    })
+                                .setNegativeButton(Strings.cancel, null).create();
+                            showAnimated(d);
+                        } else pick(REQ_UST_IN);
+                        break;
+                    case 10: deleteSelected(); break;
+                    case 11: confirmClear(Strings.deleteAll); break;
+                    case 12: applyFields(); break;
+                    case 13: showNoteProperties(); break;
+                    case 14: resetBend(); break;
+                    case 20: showNewProjectDialog(); break;
+                    case 22: showProjectSettings(); break;
+                    case 23: backToStart(); break;
+                    case 53:
+                        showPitchCurve = !showPitchCurve;
+                        getSharedPreferences("syndroid", MODE_PRIVATE).edit()
+                            .putBoolean("showPitchCurve", showPitchCurve).apply();
+                        if (roll != null) roll.invalidate();
+                        break;
+                    case 74: showDevTestGui(); break;
+                    case 21: showBpmDialog(); break;
+                    case 30: deleteEngine(); break;
+                    case 40: showInfo(); break;
+                    case 41: showUsage(); break;
+                    case 50: loop = !loop; updateLoopButton(); break;
+                    case 51: toggleTimeSignature(); break;
+                    case 52: roll.topMidi = 72; roll.beatOffset = 0; manualScrollAt = System.currentTimeMillis(); roll.invalidate(); bendLane.invalidate(); break;
+                    case 15: doUndo(); break;
+                    case 16: doRedo(); break;
+                    case 60: if (Strings.en) refreshLanguage(false); break;
+                    case 61: if (!Strings.en) refreshLanguage(true); break;
+                    case 17: showBulkLyricsDialog(); break;
+                    case 62: setLyricRomaji(false); break;
+                    case 63: setLyricRomaji(true); break;
+                    case 70: showDevInfo(); break;
+                    case 71: runEngineTest(); break;
+                    case 72: runSineTest(); break;
+                    case 73:
+                        history.clear();
+                        builtinCache.clear(); builtinFrq.clear();
+                        updateUndoButtons();
+                        setStatus(Strings.devCleared);
+                        break;
+                }
+                return true;
+            }
+        });
+        popup.show();
+    }
+    /** シンガー選択スピナー付きフォーム部品（プロジェクト設定/新規で共用） */
+    static class SingerPicker {
+        Spinner spinner; List<Singers.Singer> singers;
+        String selectedId() {
+            int i = spinner.getSelectedItemPosition();
+            return i >= 0 && i < singers.size() ? singers.get(i).id
+                : Singers.BUILTIN_ID;
+        }
+    }
+    SingerPicker addSingerPicker(LinearLayout form, String selectId,
+            final Runnable onImported) {
+        final SingerPicker picker = new SingerPicker();
+        TextView singerLabel = label(Strings.singer);
+        singerLabel.setPadding(0, dp(12), 0, 0);
+        form.addView(singerLabel);
+        picker.spinner = new Spinner(this);
+        form.addView(picker.spinner);
+        final Runnable refresh = new Runnable() {
+            public void run() {
+                picker.singers = Singers.list(NoteEditActivity.this);
+                List<String> labels = new ArrayList<String>();
+                int sel = 0;
+                for (int i = 0; i < picker.singers.size(); i++) {
+                    labels.add(picker.singers.get(i).label(Strings.en));
+                    if (picker.singers.get(i).id.equals(singerId)) sel = i;
+                }
+                ArrayAdapter<String> ad = new ArrayAdapter<String>(
+                    NoteEditActivity.this,
+                    android.R.layout.simple_spinner_item, labels);
+                ad.setDropDownViewResource(
+                    android.R.layout.simple_spinner_dropdown_item);
+                picker.spinner.setAdapter(ad);
+                picker.spinner.setSelection(sel);
+            }
+        };
+        refresh.run();
+        form.addView(btn(Strings.addSingerZip, new View.OnClickListener() {
+            public void onClick(View v) {
+                pendingSingerRefresh = refresh;
+                pendingSingerImported = onImported;
+                pick(REQ_BANK);
+            }
+        }));
+        form.addView(btn(Strings.deleteSinger, new View.OnClickListener() {
+            public void onClick(View v) {
+                String id = picker.selectedId();
+                if (!Singers.BUILTIN_ID.equals(id)) {
+                    Singers.delete(NoteEditActivity.this, id);
+                    if (id.equals(singerId)) loadSinger(Singers.BUILTIN_ID, null);
+                    refresh.run();
+                    setStatus(Strings.singerDeleted);
+                }
+            }
+        }));
+        return picker;
+    }
+    Runnable pendingSingerRefresh, pendingSingerImported;
+
+    void setLyricRomaji(boolean romaji) {
+        lyricRomaji = romaji;
+        getSharedPreferences("syndroid", MODE_PRIVATE).edit()
+            .putBoolean("lyricRomaji", romaji).apply();
+        setStatus(Strings.lyricConvert + ": " + (romaji ? "a→あ" : "Normal"));
+    }
+    /** 歌詞一括変更: テキストを1モーラずつノートへ流し込む */
+    void showBulkLyricsDialog() {
+        if (notes.isEmpty()) { setStatus(Strings.noNotes); return; }
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(16), dp(8), dp(16), dp(8));
+        final EditText input = new EditText(this);
+        input.setHint(Strings.bulkLyricsHint);
+        input.setMinLines(3);
+        input.setGravity(Gravity.TOP);
+        form.addView(input);
+        final CheckBox fromSel = new CheckBox(this);
+        fromSel.setText(Strings.bulkFromSelected);
+        fromSel.setEnabled(selected != null);
+        fromSel.setChecked(selected != null);
+        form.addView(fromSel);
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(Strings.bulkLyrics)
+            .setView(form)
+            .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dlg, int w) {
+                    applyBulkLyrics(input.getText().toString(),
+                        fromSel.isChecked() && selected != null);
+                }
+            })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    void applyBulkLyrics(String text, boolean fromSelected) {
+        List<String> morae = Lyrics.splitMora(text, lyricRomaji);
+        if (morae.isEmpty()) { setStatus(Strings.noNotes); return; }
+        List<Note> sorted = new ArrayList<Note>(notes);
+        Collections.sort(sorted, new Comparator<Note>() {
+            public int compare(Note a, Note b) { return Double.compare(a.beat, b.beat); }
+        });
+        int start = fromSelected ? sorted.indexOf(selected) : 0;
+        if (start < 0) start = 0;
+        int applied = Math.min(morae.size(), sorted.size() - start);
+        if (applied <= 0) { setStatus(Strings.noNotes); return; }
+        pushHistory();
+        for (int i = 0; i < applied; i++)
+            sorted.get(start + i).lyric = morae.get(i);
+        int excess = morae.size() - applied;
+        syncFields();
+        if (roll != null) roll.invalidate();
+        if (bendLane != null) bendLane.invalidate();
+        String msg = Strings.bulkApplied(applied, excess);
+        setStatus(msg);
+        AppToast.show(this, msg);
+    }
+    /** 試験運用機能: ランダム歌詞＆ノート生成ダイアログ */
+    void showRandomNotesDialog() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), dp(8));
+        form.addView(label(Strings.randomNoteCount));
+        final EditText countIn = new EditText(this);
+        countIn.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        countIn.setText("8");
+        countIn.setSelectAllOnFocus(true);
+        form.addView(countIn);
+        // 音域スピナー（C3〜C6）
+        final List<Integer> rangeMidis = new ArrayList<Integer>();
+        List<String> rangeLabels = new ArrayList<String>();
+        for (int m = 48; m <= 84; m += 1) {
+            if (!RandomNotes.inScale(m)) continue;
+            rangeMidis.add(m);
+            rangeLabels.add(Voicebank.noteName(m));
+        }
+        form.addView(label(Strings.randomRangeLow));
+        final Spinner lowSpinner = new Spinner(this);
+        ArrayAdapter<String> lowAd = new ArrayAdapter<String>(this,
+            android.R.layout.simple_spinner_item, rangeLabels);
+        lowAd.setDropDownViewResource(
+            android.R.layout.simple_spinner_dropdown_item);
+        lowSpinner.setAdapter(lowAd);
+        lowSpinner.setSelection(Math.max(0, rangeMidis.indexOf(60)));
+        form.addView(lowSpinner);
+        form.addView(label(Strings.randomRangeHigh));
+        final Spinner highSpinner = new Spinner(this);
+        ArrayAdapter<String> highAd = new ArrayAdapter<String>(this,
+            android.R.layout.simple_spinner_item, rangeLabels);
+        highAd.setDropDownViewResource(
+            android.R.layout.simple_spinner_dropdown_item);
+        highSpinner.setAdapter(highAd);
+        highSpinner.setSelection(Math.max(0, rangeMidis.indexOf(72)));
+        form.addView(highSpinner);
+        final RadioGroup modeGroup = new RadioGroup(this);
+        RadioButton replaceBtn = new RadioButton(this);
+        replaceBtn.setText(Strings.randomReplace);
+        replaceBtn.setId(1);
+        RadioButton appendBtn = new RadioButton(this);
+        appendBtn.setText(Strings.randomAppend);
+        appendBtn.setId(2);
+        modeGroup.addView(replaceBtn);
+        modeGroup.addView(appendBtn);
+        modeGroup.check(notes.isEmpty() ? 1 : 2);
+        form.addView(modeGroup);
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(Strings.expRandomNotes)
+            .setView(form)
+            .setPositiveButton(Strings.generate,
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dlg, int w) {
+                        int count = 8;
+                        try {
+                            count = Integer.parseInt(
+                                countIn.getText().toString().trim());
+                        } catch (Exception ignored) {}
+                        count = Math.max(1, Math.min(256, count));
+                        int low = rangeMidis.get(
+                            lowSpinner.getSelectedItemPosition());
+                        int high = rangeMidis.get(
+                            highSpinner.getSelectedItemPosition());
+                        applyRandomNotes(count, low, high,
+                            modeGroup.getCheckedRadioButtonId() == 1);
+                    }
+                })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    void applyRandomNotes(int count, int lowMidi, int highMidi, boolean replace) {
+        stopPlay();
+        pushHistory();   // Undo 1回分（dirtyも立つ）
+        double startBeat = 0;
+        List<double[]> existing = new ArrayList<double[]>();
+        if (replace) {
+            notes.clear();
+            selected = null;
+            multiSelection.clear();
+        } else {
+            for (Note n : notes) {
+                existing.add(new double[]{n.beat, n.len});
+                startBeat = Math.max(startBeat, n.beat + n.len);
+            }
+        }
+        List<RandomNotes.GenNote> gen = RandomNotes.generate(
+            count, lowMidi, highMidi, startBeat, existing, new Random());
+        Note first = null;
+        for (RandomNotes.GenNote g : gen) {
+            Note n = new Note(g.beat, g.midi, g.lyric);
+            n.len = g.len;
+            notes.add(n);
+            if (first == null) first = n;
+        }
+        selected = first;
+        multiSelection.clear();
+        syncFields(); updateUndoButtons();
+        if (roll != null) roll.invalidate();
+        if (bendLane != null) bendLane.invalidate();
+        String msg = Strings.randomGenerated(gen.size());
+        setStatus(msg);
+        AppToast.show(this, msg);
+    }
+    void showProjectSettings() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), dp(8));
+        form.addView(label(Strings.projectName));
+        final EditText nameIn = new EditText(this);
+        nameIn.setText(projectName);
+        form.addView(nameIn);
+        final SingerPicker picker = addSingerPicker(form, singerId, null);
+        TextView aliasLabel = label(Strings.aliasMode);
+        aliasLabel.setPadding(0, dp(12), 0, 0);
+        form.addView(aliasLabel);
+        final Spinner aliasSpinner = new Spinner(this);
+        List<String> aliasLabels = new ArrayList<String>();
+        for (Voicebank.ResolveMode m : Voicebank.ResolveMode.values())
+            aliasLabels.add(aliasModeLabel(m));
+        ArrayAdapter<String> aliasAd = new ArrayAdapter<String>(this,
+            android.R.layout.simple_spinner_item, aliasLabels);
+        aliasAd.setDropDownViewResource(
+            android.R.layout.simple_spinner_dropdown_item);
+        aliasSpinner.setAdapter(aliasAd);
+        aliasSpinner.setSelection(aliasMode.ordinal());
+        form.addView(aliasSpinner);
+        final SeekBar portSb = seekRow(form, Strings.portamento, 0, 200,
+            (int) Math.round(portamentoMs), "ms");
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(form);
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(Strings.projectSettings)
+            .setView(scroll)
+            .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dlg, int w) {
+                    String name = nameIn.getText().toString().trim();
+                    if (!name.isEmpty()) projectName = name;
+                    portamentoMs = seekValue(portSb);
+                    Voicebank.ResolveMode newMode = Voicebank.ResolveMode.values()
+                        [aliasSpinner.getSelectedItemPosition()];
+                    if (newMode != aliasMode) setAliasMode(newMode);
+                    dirty = true;
+                    String sid = picker.selectedId();
+                    if (!sid.equals(singerId)) loadSinger(sid, null);
+                    refreshBankLabel();
+                    if (roll != null) roll.invalidate();
+                    if (bendLane != null) bendLane.invalidate();
+                }
+            })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    void showNewProjectDialog() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), dp(8));
+        form.addView(label(Strings.projectName));
+        final EditText nameIn = new EditText(this);
+        nameIn.setText(Strings.en ? "Untitled" : "新規プロジェクト");
+        nameIn.setSelectAllOnFocus(true);
+        form.addView(nameIn);
+        final SingerPicker picker = addSingerPicker(form, singerId, null);
+        final Runnable create = new Runnable() {
+            public void run() {
+                stopPlay();
+                notes.clear(); selected = null;
+                history.clear();
+                String name = nameIn.getText().toString().trim();
+                projectName = name.isEmpty() ? "Untitled" : name;
+                seekToStart();
+                syncFields(); updateUndoButtons();
+                String sid = picker.selectedId();
+                if (!sid.equals(singerId)) loadSinger(sid, null);
+                refreshBankLabel();
+                if (roll != null) roll.invalidate();
+                if (bendLane != null) bendLane.invalidate();
+                dirty = false;
+                setStatus(Strings.statusEmpty);
+            }
+        };
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(Strings.newProjectBtn)
+            .setView(form)
+            .setPositiveButton(Strings.create, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dlg, int w) {
+                    if (dirty) {
+                        AlertDialog warn = new AlertDialog.Builder(NoteEditActivity.this)
+                            .setTitle(Strings.unsavedTitle)
+                            .setMessage(Strings.unsavedMessage)
+                            .setPositiveButton(Strings.create,
+                                new DialogInterface.OnClickListener() {
+                                    public void onClick(DialogInterface dd, int ww) {
+                                        create.run();
+                                    }
+                                })
+                            .setNegativeButton(Strings.cancel, null).create();
+                        showAnimated(warn);
+                    } else create.run();
+                }
+            })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    void showUsage() {
+        new AlertDialog.Builder(this).setTitle(Strings.usage)
+            .setMessage(Strings.usageBody)
+            .setPositiveButton(Strings.ok, null).show();
+    }
+    int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density); }
+    static String errMsg(Throwable e) {
+        return e.getMessage() != null ? e.getMessage()
+            : e.getClass().getSimpleName();
+    }
+    void setStatus(final String s) {
+        runOnUiThread(new Runnable() { public void run() { if (status != null) status.setText(s); } });
+    }
+    void syncFields() {
+        if (lyricField == null) return;
+        if (selected != null) {
+            lyricField.setText(selected.lyric);
+            flagsField.setText(selected.flags);
+        } else {
+            lyricField.setText("");
+            flagsField.setText("");
+        }
+    }
+    void applyFields() { applyFields(true); }
+    void applyFields(boolean record) {
+        if (selected == null) return;
+        String l = Lyrics.convertLyric(lyricField.getText().toString(), lyricRomaji);
+        String f = flagsField.getText().toString().trim();
+        boolean changed = (!l.isEmpty() && !l.equals(selected.lyric))
+            || !f.equals(selected.flags);
+        if (record && changed) pushHistory();
+        if (!l.isEmpty()) selected.lyric = l;
+        selected.flags = f;
+        if (lyricRomaji && !l.isEmpty()) lyricField.setText(selected.lyric);
+        roll.invalidate();
+    }
+    void showInfo() {
+        new AlertDialog.Builder(this)
+            .setTitle("SynDroid " + ReleaseNotes.VERSION_NAME)
+            .setMessage(Strings.infoBody)
+            .setPositiveButton(Strings.ok, null).show();
+    }
+
+    // ---------- 開発者モード（隠し機能） ----------
+    void showDevInfo() {
+        boolean en = Strings.en;
+        Params p = currentEngine.params;
+        StringBuilder sb = new StringBuilder();
+        sb.append(en ? "Version: " : "バージョン: ")
+          .append(ReleaseNotes.VERSION_NAME)
+          .append(" (").append(ReleaseNotes.VERSION_CODE).append(")\n");
+        sb.append(en ? "Engine: " : "エンジン: ")
+          .append(currentEngine.name).append(" ").append(currentEngine.version)
+          .append(" [").append(currentEngine.id).append("]\n");
+        sb.append(String.format(Locale.ROOT,
+            "  g=%.0f B=%.0f O=%.0f T=%.0f S=%.0f b=%.0f H=%.0f t=%.0f P=%.0f w=%.0f s=%.0f%n"
+            + "  vel=%.0f mod=%.0f formant=%.2f int=%.0f%n",
+            p.g, p.B, p.O, p.T, p.S, p.b, p.H, p.t, p.P, p.w, p.s,
+            p.velocity, p.modulation, p.formantScale, p.intensity));
+        sb.append(en ? "Voicebank: " : "音源: ");
+        if (bank != null) sb.append(bank.name).append(" (").append(bank.aliasCount())
+            .append(en ? " samples)\n" : "音)\n");
+        else sb.append(en ? "Built-in\n" : "内蔵ボイス\n");
+        sb.append(en ? "Notes: " : "ノート数: ").append(notes.size()).append("\n");
+        sb.append("BPM: ").append(bpmField.getText().toString())
+          .append("  ").append(beatsPerBar).append("/4\n");
+        sb.append(en ? "Undo history: " : "Undo履歴: ").append(history.undoSize())
+          .append(en ? " / cache: " : " / キャッシュ: ").append(builtinCache.size()).append("\n");
+        if (selected != null) {
+            Note n = selected;
+            double freq = 440.0 * Math.pow(2, (n.midi - 69) / 12.0);
+            sb.append(en ? "Selected: " : "選択ノート: ")
+              .append(n.lyric).append(" ").append(Voicebank.noteName(n.midi))
+              .append(" (MIDI ").append(n.midi).append(", ")
+              .append(String.format(Locale.ROOT, "%.2fHz", freq)).append(")\n");
+            sb.append(String.format(Locale.ROOT, "  beat=%.2f len=%.2f flags=%s%n",
+                n.beat, n.len, n.flags.isEmpty() ? "-" : n.flags));
+            sb.append(en ? "  bend points: " : "  ベンド点数: ").append(n.bend.size())
+              .append(en ? " / vibrato: " : " / ビブラート: ")
+              .append(n.vibrato.on
+                  ? String.format(Locale.ROOT, "ON %.0fcent %.0fms start%.0f%% fade%.0f/%.0f%%",
+                      n.vibrato.depthCents, n.vibrato.periodMs, n.vibrato.startPct,
+                      n.vibrato.fadeInPct, n.vibrato.fadeOutPct)
+                  : "OFF").append("\n");
+            sb.append(String.format(Locale.ROOT, "  int=%s mod=%s vel=%s%n",
+                Double.isNaN(n.intensity) ? "-" : String.valueOf((int)n.intensity),
+                Double.isNaN(n.modulation) ? "-" : String.valueOf((int)n.modulation),
+                Double.isNaN(n.velocity) ? "-" : String.valueOf((int)n.velocity)));
+        } else {
+            sb.append(en ? "Selected: none\n" : "選択ノート: なし\n");
+        }
+        new AlertDialog.Builder(this).setTitle(Strings.devInfo)
+            .setMessage(sb.toString())
+            .setPositiveButton(Strings.ok, null).show();
+    }
+    void runEngineTest() {
+        setStatus(Strings.devTesting);
+        final RenderDialog renderDialog = new RenderDialog();
+        renderDialog.begin();
+        new Thread(new Runnable() { public void run() {
+            try {
+                renderDialog.onProgress(0, 1);
+                double[] seg = builtinVoice("あ");
+                FaveEngine.Frq frq = FaveEngine.analyzeYin(seg);
+                final double target = 329.63;   // E4
+                long t0 = System.nanoTime();
+                FaveEngine.F0Curve curve = new FaveEngine.F0Curve() {
+                    public double at(double sec) { return target; }
+                };
+                double[] out = currentEngine.isTsuru()
+                    ? TsuruEngine.render(seg, frq, currentEngine.params.copy(),
+                        500, 60, 120, curve)
+                    : FaveEngine.render(seg, frq, currentEngine.params.copy(),
+                        500, 60, 120, curve);
+                if (renderDialog.isCancelled()) throw new RenderCancelled();
+                renderDialog.onProgress(1, 1);
+                renderDialog.finish();
+                final long ms = (System.nanoTime() - t0) / 1000000;
+                double rms = 0;
+                for (double v : out) rms += v * v;
+                rms = Math.sqrt(rms / Math.max(1, out.length));
+                final double est = FaveEngine.analyzeYin(out).avg;
+                final double cents = 1200 * Math.log(est / target) / Math.log(2);
+                final String msg = String.format(Locale.ROOT,
+                    "%s: %s %s%n%s: %dms%n%s: %d samples (%.2fs)%nRMS: %.3f%n"
+                    + "%s: %.1fHz (%s %.2fHz, %+.0fcent)",
+                    Strings.en ? "Engine" : "エンジン",
+                    currentEngine.name, currentEngine.version,
+                    Strings.en ? "Render time" : "レンダリング時間", ms,
+                    Strings.en ? "Output" : "出力",
+                    out.length, out.length / (double)FaveEngine.SR, rms,
+                    Strings.en ? "Estimated pitch" : "推定ピッチ", est,
+                    Strings.en ? "target" : "目標", target, cents);
+                runOnUiThread(new Runnable() { public void run() {
+                    setStatus(Strings.devEngineTest);
+                    new AlertDialog.Builder(NoteEditActivity.this)
+                        .setTitle(Strings.devEngineTest)
+                        .setMessage(msg)
+                        .setPositiveButton(Strings.ok, null).show();
+                } });
+            } catch (RenderCancelled e) {
+                renderDialog.finish();
+                setStatus(Strings.renderCancelled);
+            } catch (final Exception e) {
+                renderDialog.finish();
+                setStatus(Strings.playFail(String.valueOf(e.getMessage())));
+            }
+        } }).start();
+    }
+    void runSineTest() {
+        if (playing) return;
+        for (int i = 0; i <= 12; i++) {
+            final int midi = 60 + i;   // C4→C5
+            handler.postDelayed(new Runnable() {
+                public void run() { previewSine(midi); }
+            }, i * 320L);
+        }
+        setStatus(Strings.devSineTest);
+    }
+
+
+    // ---------- 開発者: エンジン全機能テストGUI ----------
+    double[] renderTestNote(Params p, int midi, int lenMs, String lyric,
+            double bendStart, double bendEnd, double vibDepth, double vibPeriod,
+            double portMs, int prevMidi) throws IOException {
+        return renderTestNote(p, midi, lenMs, lyric, bendStart, bendEnd,
+            vibDepth, vibPeriod, portMs, prevMidi, currentEngine.isTsuru());
+    }
+    double[] renderTestNote(Params p, int midi, int lenMs, String lyric,
+            double bendStart, double bendEnd, double vibDepth, double vibPeriod,
+            double portMs, int prevMidi, boolean tsuru) throws IOException {
+        double[] seg; FaveEngine.Frq frq; double fixedMs, preMs = 0;
+        Voicebank.Oto oto = bank != null ? bank.resolve(lyric, midi, "", aliasMode) : null;
+        if (oto != null) {
+            Voicebank.Segment sg = bank.segment(oto);
+            seg = sg.samples; frq = sg.frq; fixedMs = sg.fixedMs;
+            preMs = Math.max(0, oto.preutterance);
+        } else {
+            seg = builtinVoice(lyric);
+            frq = builtinFrq.get(lyric);
+            if (frq == null) { frq = FaveEngine.analyzeYin(seg); builtinFrq.put(lyric, frq); }
+            fixedMs = 60;
+        }
+        List<PitchCurve.BendPoint> bend = new ArrayList<PitchCurve.BendPoint>();
+        bend.add(new PitchCurve.BendPoint(0, bendStart));
+        bend.add(new PitchCurve.BendPoint(1, bendEnd));
+        PitchCurve.Vibrato vib = new PitchCurve.Vibrato();
+        vib.on = vibDepth > 0; vib.depthCents = vibDepth; vib.periodMs = vibPeriod;
+        vib.startPct = 0; vib.fadeInPct = 0; vib.fadeOutPct = 0;
+        double freq = 440.0 * Math.pow(2, (midi - 69) / 12.0);
+        double prevFreq = portMs > 0 && prevMidi != midi
+            ? 440.0 * Math.pow(2, (prevMidi - 69) / 12.0) : 0;
+        FaveEngine.F0Curve curve = PitchCurve.curve(freq, bend, vib,
+            lenMs / 1000.0, preMs / 1000.0, prevFreq, portMs);
+        return tsuru
+            ? TsuruEngine.render(seg, frq, p, lenMs + preMs, fixedMs, 120, curve)
+            : FaveEngine.render(seg, frq, p, lenMs + preMs, fixedMs, 120, curve);
+    }
+    void playPcm(double[] samples) {
+        stopPreview();
+        short[] buf = new short[samples.length];
+        for (int i = 0; i < samples.length; i++)
+            buf[i] = (short) Math.round(
+                Math.max(-1, Math.min(1, samples[i])) * 32767);
+        int minBuf = AudioTrack.getMinBufferSize(FaveEngine.SR,
+            AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+        final AudioTrack tr = new AudioTrack(AudioManager.STREAM_MUSIC, FaveEngine.SR,
+            AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT,
+            Math.max(minBuf, buf.length * 2), AudioTrack.MODE_STATIC);
+        tr.write(buf, 0, buf.length);
+        previewTrack = tr;
+        final int gen = ++previewGen;
+        tr.play();
+        handler.postDelayed(new Runnable() {
+            public void run() {
+                if (gen == previewGen && previewTrack == tr) stopPreview();
+            }
+        }, samples.length * 1000L / FaveEngine.SR + 300);
+    }
+    static double rmsOf(double[] x) {
+        double sum = 0; for (double v : x) sum += v * v;
+        return Math.sqrt(sum / Math.max(1, x.length));
+    }
+    String paramsSummary(Params p) {
+        return String.format(Locale.ROOT,
+            "g=%.0f B=%.0f O=%.0f T=%.0f S=%.0f b=%.0f H=%.0f t=%.0f P=%.0f "
+            + "w=%.0f s=%.0f vel=%.0f mod=%.0f formant=%.2f int=%.0f G=%s N=%s",
+            p.g, p.B, p.O, p.T, p.S, p.b, p.H, p.t, p.P, p.w, p.s,
+            p.velocity, p.modulation, p.formantScale, p.intensity,
+            p.forceYin, p.noFormant);
+    }
+    void showDevTestGui() {
+        final boolean en = Strings.en;
+        final Params base = currentEngine.params;
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(16), dp(8), dp(16), dp(8));
+        TextView head = label((en ? "Engine: " : "エンジン: ")
+            + currentEngine.name + " " + currentEngine.version + "\n"
+            + (en ? "Current .sde params: " : "現在の.sdeパラメータ: ")
+            + paramsSummary(base));
+        head.setTextSize(12);
+        form.addView(head);
+        // エンジン切替（Faveデフォルト / TSURU / 現在の.sde）
+        final boolean[] devTsuru = {currentEngine.isTsuru()};
+        form.addView(label(Strings.engineCore));
+        final Spinner engineSpinner = new Spinner(this);
+        List<String> engineLabels = new ArrayList<String>();
+        engineLabels.add("LiSyn (Fave)" + Strings.defaultMark);
+        engineLabels.add("TSURU (WORLD)");
+        if (!currentEngine.isBuiltin())
+            engineLabels.add(currentEngine.name + " (.sde)");
+        ArrayAdapter<String> engineAd = new ArrayAdapter<String>(this,
+            android.R.layout.simple_spinner_item, engineLabels);
+        engineAd.setDropDownViewResource(
+            android.R.layout.simple_spinner_dropdown_item);
+        engineSpinner.setAdapter(engineAd);
+        engineSpinner.setSelection(devTsuru[0] ? 1
+            : (currentEngine.isBuiltin() ? 0 : 2));
+        engineSpinner.setOnItemSelectedListener(
+            new AdapterView.OnItemSelectedListener() {
+                public void onItemSelected(AdapterView<?> parent, View view,
+                        int pos, long id) {
+                    devTsuru[0] = pos == 1;
+                }
+                public void onNothingSelected(AdapterView<?> parent) {}
+            });
+        form.addView(engineSpinner);
+
+        final Map<String, SeekBar> bars = new LinkedHashMap<String, SeekBar>();
+        String[][] flagDefs = {
+            {"g", "-100", "100"}, {"B", "0", "100"}, {"O", "-100", "100"},
+            {"T", "-100", "100"}, {"S", "-100", "100"}, {"b", "-100", "100"},
+            {"H", "0", "100"}, {"t", "-100", "100"}, {"P", "0", "100"},
+            {"w", "0", "100"}, {"s", "0", "100"},
+            {"Mo (=O)", "-100", "100"}, {"Mt (=T)", "-100", "100"},
+            {"MG (=w)", "0", "100"}, {"ME (=S)", "-100", "100"}};
+        double[] flagInit = {base.g, base.B, base.O, base.T, base.S, base.b,
+            base.H, base.t, base.P, base.w, base.s,
+            base.O, base.T, base.w, base.S};
+        for (int i = 0; i < flagDefs.length; i++) {
+            bars.put(flagDefs[i][0], seekRow(form, flagDefs[i][0],
+                Integer.parseInt(flagDefs[i][1]), Integer.parseInt(flagDefs[i][2]),
+                (int) Math.round(flagInit[i]), ""));
+        }
+        final CheckBox gCheck = new CheckBox(this);
+        gCheck.setText(en ? "G (force YIN re-estimate)" : "G（YIN再推定）");
+        gCheck.setChecked(base.forceYin);
+        form.addView(gCheck);
+        final CheckBox nCheck = new CheckBox(this);
+        nCheck.setText(en ? "N (no formant filter)" : "N（フォルマント無効）");
+        nCheck.setChecked(base.noFormant);
+        form.addView(nCheck);
+        bars.put("velocity", seekRow(form, Strings.velocity, 0, 200,
+            (int) Math.round(base.velocity), ""));
+        bars.put("modulation", seekRow(form, Strings.modulation, 0, 200,
+            (int) Math.round(base.modulation), ""));
+        bars.put("intensity", seekRow(form, Strings.intensity, 0, 200,
+            (int) Math.round(base.intensity), ""));
+        bars.put("formant", seekRow(form, "formantScale x100", 50, 200,
+            (int) Math.round(base.formantScale * 100), ""));
+
+        form.addView(label(Strings.lyric));
+        final EditText lyricIn = new EditText(this);
+        lyricIn.setText(selected != null ? selected.lyric : "あ");
+        form.addView(lyricIn);
+        final SeekBar midiSb = seekRow(form, "MIDI", 36, 84,
+            selected != null ? selected.midi : 64, "");
+        final SeekBar lenSb = seekRow(form, en ? "Length" : "長さ", 100, 2000, 600, "ms");
+        final SeekBar bendStartSb = seekRow(form,
+            en ? "Bend start" : "ベンド開始", -600, 600, 0, "cent");
+        final SeekBar bendEndSb = seekRow(form,
+            en ? "Bend end" : "ベンド終了", -600, 600, 0, "cent");
+        final SeekBar vibDepthSb = seekRow(form,
+            Strings.vibrato + " " + Strings.depth, 0, 200, 0, "cent");
+        final SeekBar vibPeriodSb = seekRow(form,
+            Strings.vibrato + " " + Strings.period, 50, 500, 175, "ms");
+        final SeekBar portSb = seekRow(form, Strings.portamento, 0, 300,
+            (int) Math.round(portamentoMs), "ms");
+        final SeekBar prevMidiSb = seekRow(form,
+            en ? "Portamento from MIDI" : "ポルタメント前MIDI", 36, 84, 60, "");
+
+        final TextView result = label("");
+        result.setTypeface(Typeface.MONOSPACE);
+        result.setTextSize(12);
+
+        final int[] aliasInit = {(int) Math.round(base.O), (int) Math.round(base.T),
+            (int) Math.round(base.w), (int) Math.round(base.S)};
+        final java.util.concurrent.Callable<Params> collect =
+            new java.util.concurrent.Callable<Params>() {
+                public Params call() {
+                    Params p = base.copy();
+                    p.g = seekValue(bars.get("g")); p.B = seekValue(bars.get("B"));
+                    p.O = seekValue(bars.get("O")); p.T = seekValue(bars.get("T"));
+                    p.S = seekValue(bars.get("S")); p.b = seekValue(bars.get("b"));
+                    p.H = seekValue(bars.get("H")); p.t = seekValue(bars.get("t"));
+                    p.P = seekValue(bars.get("P")); p.w = seekValue(bars.get("w"));
+                    p.s = seekValue(bars.get("s"));
+                    // エイリアスを動かしたらそちらを優先（Mo=O, Mt=T, MG=w, ME=S）
+                    if (seekValue(bars.get("Mo (=O)")) != aliasInit[0])
+                        p.O = seekValue(bars.get("Mo (=O)"));
+                    if (seekValue(bars.get("Mt (=T)")) != aliasInit[1])
+                        p.T = seekValue(bars.get("Mt (=T)"));
+                    if (seekValue(bars.get("MG (=w)")) != aliasInit[2])
+                        p.w = seekValue(bars.get("MG (=w)"));
+                    if (seekValue(bars.get("ME (=S)")) != aliasInit[3])
+                        p.S = seekValue(bars.get("ME (=S)"));
+                    p.forceYin = gCheck.isChecked();
+                    p.noFormant = nCheck.isChecked();
+                    p.velocity = seekValue(bars.get("velocity"));
+                    p.modulation = seekValue(bars.get("modulation"));
+                    p.intensity = seekValue(bars.get("intensity"));
+                    p.formantScale = seekValue(bars.get("formant")) / 100.0;
+                    p.clampAll();
+                    return p;
+                }
+            };
+
+        form.addView(btn(en ? "Render & Play" : "レンダリングして再生",
+            new View.OnClickListener() {
+                public void onClick(View v) {
+                    result.setText(Strings.devTesting);
+                    final RenderDialog renderDialog = new RenderDialog();
+                    renderDialog.begin();
+                    new Thread(new Runnable() { public void run() {
+                        try {
+                            renderDialog.onProgress(0, 1);
+                            Params p = collect.call();
+                            int midi = seekValue(midiSb);
+                            long t0 = System.nanoTime();
+                            final double[] out = renderTestNote(p, midi,
+                                seekValue(lenSb), lyricIn.getText().toString().trim(),
+                                seekValue(bendStartSb), seekValue(bendEndSb),
+                                seekValue(vibDepthSb), seekValue(vibPeriodSb),
+                                seekValue(portSb), seekValue(prevMidiSb),
+                                devTsuru[0]);
+                            if (renderDialog.isCancelled())
+                                throw new RenderCancelled();
+                            renderDialog.onProgress(1, 1);
+                            renderDialog.finish();
+                            final long ms = (System.nanoTime() - t0) / 1000000;
+                            double target = 440.0 * Math.pow(2, (midi - 69) / 12.0);
+                            double est = FaveEngine.analyzeYin(out).avg;
+                            final String msg = String.format(Locale.ROOT,
+                                "%s %s%n%dms / %d samples (%.2fs)%nRMS %.3f%n"
+                                + "%s %.1fHz (%s %.1fHz, %+.0fcent)",
+                                Voicebank.noteName(midi), paramsSummary(p), ms,
+                                out.length, out.length / (double) FaveEngine.SR,
+                                rmsOf(out),
+                                en ? "pitch" : "推定ピッチ", est,
+                                en ? "target" : "目標", target,
+                                1200 * Math.log(est / target) / Math.log(2));
+                            runOnUiThread(new Runnable() { public void run() {
+                                result.setText((devTsuru[0] ? "TSURU\n" : "Fave\n") + msg);
+                                playPcm(out);
+                            } });
+                        } catch (RenderCancelled e) {
+                            renderDialog.finish();
+                            runOnUiThread(new Runnable() { public void run() {
+                                result.setText(Strings.renderCancelled);
+                            } });
+                        } catch (final Exception e) {
+                            renderDialog.finish();
+                            runOnUiThread(new Runnable() { public void run() {
+                                result.setText(Strings.playFail(e.getMessage()));
+                            } });
+                        }
+                    } }).start();
+                }
+            }));
+        form.addView(btn(en ? "Test All Flags" : "全フラグ一括テスト",
+            new View.OnClickListener() {
+                public void onClick(View v) {
+                    result.setText(Strings.devTesting);
+                    final RenderDialog renderDialog = new RenderDialog();
+                    renderDialog.begin();
+                    new Thread(new Runnable() { public void run() {
+                        try {
+                            Params baseP = collect.call();
+                            int midi = seekValue(midiSb);
+                            String lyric = lyricIn.getText().toString().trim();
+                            String[] tests = {"g-80", "B90", "O80", "T80", "S80",
+                                "b80", "H90", "t50", "P20", "w80", "s80",
+                                "Mo80", "Mt80", "MG80", "ME80", "G", "N"};
+                            renderDialog.onProgress(0, tests.length + 1);
+                            double[] baseline = renderTestNote(baseP, midi, 300,
+                                lyric, 0, 0, 0, 175, 0, midi, devTsuru[0]);
+                            StringBuilder sb = new StringBuilder();
+                            sb.append(String.format(Locale.ROOT,
+                                "baseline RMS %.3f pitch %.1fHz%n",
+                                rmsOf(baseline), FaveEngine.analyzeYin(baseline).avg));
+                            int testIndex = 0;
+                            for (String flag : tests) {
+                                if (renderDialog.isCancelled())
+                                    throw new RenderCancelled();
+                                renderDialog.onProgress(++testIndex,
+                                    tests.length + 1);
+                                Params p = baseP.withFlags(flag);
+                                double[] out = renderTestNote(p, midi, 300,
+                                    lyric, 0, 0, 0, 175, 0, midi, devTsuru[0]);
+                                double diff = 0;
+                                int n = Math.min(out.length, baseline.length);
+                                for (int i = 0; i < n; i++)
+                                    diff += Math.abs(out[i] - baseline[i]);
+                                sb.append(String.format(Locale.ROOT,
+                                    "%-5s RMS %.3f pitch %6.1fHz diff %.4f%n",
+                                    flag, rmsOf(out),
+                                    FaveEngine.analyzeYin(out).avg, diff / n));
+                            }
+                            renderDialog.onProgress(tests.length + 1,
+                                tests.length + 1);
+                            renderDialog.finish();
+                            final String msg = sb.toString();
+                            runOnUiThread(new Runnable() { public void run() {
+                                result.setText((devTsuru[0] ? "TSURU\n" : "Fave\n") + msg);
+                            } });
+                        } catch (RenderCancelled e) {
+                            renderDialog.finish();
+                            runOnUiThread(new Runnable() { public void run() {
+                                result.setText(Strings.renderCancelled);
+                            } });
+                        } catch (final Exception e) {
+                            renderDialog.finish();
+                            runOnUiThread(new Runnable() { public void run() {
+                                result.setText(Strings.playFail(e.getMessage()));
+                            } });
+                        }
+                    } }).start();
+                }
+            }));
+        form.addView(btn(en ? "Export These Values as .sde"
+                : "この値で.sde書き出し",
+            new View.OnClickListener() {
+                public void onClick(View v) {
+                    try {
+                        pendingSdeParams = collect.call();
+                        createDoc(REQ_SDE_OUT, exportSde().id + ".sde",
+                            "application/octet-stream");
+                    } catch (Exception e) {
+                        result.setText(Strings.sdeExportFail(e.getMessage()));
+                    }
+                }
+            }));
+        form.addView(result);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(form);
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(Strings.devTestGui)
+            .setView(scroll)
+            .setPositiveButton(Strings.ok, null)
+            .create();
+        showAnimated(d);
+    }
+
+    // ---------- ピアノロール（ルーラー＋再生ヘッド付き） ----------
+    class RollView extends View {
+        double beatOffset = 0, topMidi = 72;   // 連続オフセット（拍 / MIDI）
+        static final int ROWS = 20, BEATS = 12;
+        static final int MODE_NONE = 0, MODE_RULER = 1, MODE_KEYS = 2, MODE_RESIZE = 3,
+            MODE_MOVE = 4, MODE_RECT = 5, MODE_GROUP = 6, MODE_PEN = 7, MODE_ERASER = 8;
+        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        float downX, downY; long downAt;
+        int mode = MODE_NONE;
+        boolean dragged = false;
+        double startOffset, startTop, startLen;
+        Note resizeNote;
+        Note moveNote; double moveFromBeat; int moveFromMidi, movePreviewMidi;
+        long lastTapAt = 0; Note lastTapNote;
+        boolean moveValid = true;
+        // ツール状態
+        double rectBeatA, rectBeatB, rectMidiA, rectMidiB;
+        final Map<Note, double[]> groupOrig = new IdentityHashMap<Note, double[]>();
+        boolean groupPushed = false, penPushed = false, eraserPushed = false;
+        double lastEraseBeat, lastEraseMidi;
+        RollView(Context c) { super(c); }
+        float kbW() { return dp(52); }
+        float rulerH() { return dp(40); }
+        float cellW() { return (getWidth() - kbW()) / BEATS; }
+        float cellH() { return (getHeight() - rulerH()) / ROWS; }
+        float xForBeat(double beat) { return kbW() + (float)(beat - beatOffset) * cellW(); }
+        float yForMidi(int midi) {
+            return rulerH() + (float)UiMath.midiRowTop(topMidi, midi, cellH());
+        }
+        double beatAtX(float x) { return beatOffset + (x - kbW()) / cellW(); }
+        int midiAtY(float y) { return UiMath.midiAtY(topMidi, y - rulerH(), cellH()); }
+
+        @Override protected void onDraw(Canvas cv) {
+            float cw = cellW(), ch = cellH(), rh = rulerH(), kb = kbW();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFFFFFFFF);
+            cv.drawRect(0, 0, getWidth(), getHeight(), paint);
+            int mTop = (int)Math.ceil(topMidi);
+            // ロール本体の行
+            for (int m = mTop; m > topMidi - ROWS - 1; m--) {
+                float y = yForMidi(m);
+                if (y + ch < rh || y > getHeight()) continue;
+                paint.setColor(UiMath.isBlackKey(m) ? 0xFFE8E8E8 : 0xFFFFFFFF);
+                cv.drawRect(kb, Math.max(rh, y), getWidth(), y + ch, paint);
+            }
+            // 縦グリッド（小節線太め）
+            int bStart = (int)Math.floor(beatOffset);
+            for (int b = bStart; b <= beatOffset + BEATS; b++) {
+                float x = xForBeat(b);
+                if (x < kb || x > getWidth()) continue;
+                boolean bar = ((b % beatsPerBar) + beatsPerBar) % beatsPerBar == 0;
+                paint.setColor(bar ? 0xFF999999 : 0xFFDDDDDD);
+                paint.setStrokeWidth(bar ? 2 : 1);
+                cv.drawLine(x, rh, x, getHeight(), paint);
+            }
+            // 横グリッド
+            paint.setColor(0xFFCCCCCC); paint.setStrokeWidth(1);
+            for (int m = mTop; m > topMidi - ROWS - 1; m--) {
+                float y = yForMidi(m) + ch;
+                if (y < rh || y > getHeight()) continue;
+                cv.drawLine(kb, y, getWidth(), y, paint);
+            }
+            // ノート＋右端ハンドル
+            for (Note n : notes) {
+                float x = xForBeat(n.beat), y = yForMidi(n.midi);
+                float w = (float)n.len * cw;
+                if (x + w < kb || x > getWidth() || y + ch < rh || y > getHeight()) continue;
+                paint.setColor(n == moveNote && dragged && !moveValid ? 0x88E53935
+                    : multiSelection.contains(n) ? 0xFF7B1FA2
+                    : n == selected ? 0xFFFF8A3D : 0xFF4A90D9);
+                RectF rect = new RectF(x + 1, y + 1, x + w - 1, y + ch - 1);
+                cv.drawRoundRect(rect, 6, 6, paint);
+                paint.setColor(0xFFFFFFFF); paint.setTextSize(ch * 0.7f);
+                cv.drawText(n.lyric, x + 6, y + ch * 0.78f, paint);
+                // ハンドル（右端グリップ）
+                float hx = x + w - dp(8);
+                paint.setColor(n == resizeNote ? 0xFFE91E63 : 0x66000000);
+                cv.drawRoundRect(new RectF(hx, y + 2, x + w - 2, y + ch - 2), 4, 4, paint);
+                paint.setColor(0xFFFFFFFF); paint.setStrokeWidth(2);
+                float gy1 = y + ch * 0.3f, gy2 = y + ch * 0.7f;
+                cv.drawLine(hx + dp(2), gy1, hx + dp(2), gy2, paint);
+                cv.drawLine(hx + dp(5), gy1, hx + dp(5), gy2, paint);
+                if (!n.bend.isEmpty() || n.vibrato.on) {
+                    paint.setColor(0xFFE91E63);
+                    cv.drawCircle(x + dp(5), y + dp(5), dp(3), paint);
+                }
+            }
+            // 実効ピッチカーブ（音程＋ベンド＋ビブラート＋ポルタメント）を
+            // ノートに重ねて、実際の音程の高さに沿う線で描く
+            if (showPitchCurve && !notes.isEmpty()) {
+                List<Note> sorted = new ArrayList<Note>(notes);
+                Collections.sort(sorted, new Comparator<Note>() {
+                    public int compare(Note a, Note b) {
+                        return Double.compare(a.beat, b.beat);
+                    }
+                });
+                cv.save();
+                cv.clipRect(kb, rh, getWidth(), getHeight());
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(2));
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                double spb = 60.0 / bpm();
+                Note prev = null;
+                for (Note n : sorted) {
+                    double prevMidi = Double.NaN, portMs = 0;
+                    if (prev != null
+                            && Math.abs(prev.beat + prev.len - n.beat) < 0.001
+                            && prev.midi != n.midi) {
+                        prevMidi = prev.midi;
+                        portMs = Double.isNaN(n.portamentoMs)
+                            ? portamentoMs : n.portamentoMs;
+                    }
+                    paint.setColor(n == selected ? 0xFFE91E63 : 0xFF7B1FA2);
+                    Path path = new Path();
+                    int steps = Math.max(16, (int) (n.len * 48));
+                    for (int i = 0; i <= steps; i++) {
+                        double ratio = (double) i / steps;
+                        double effMidi = PitchCurve.effectiveMidi(n.midi, n.bend,
+                            n.vibrato, ratio, n.len * spb, prevMidi, portMs);
+                        float x = xForBeat(n.beat + ratio * n.len);
+                        float y = rh + (float) ((topMidi - effMidi) * ch) + ch / 2f;
+                        if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
+                    }
+                    cv.drawPath(path, paint);
+                    prev = n;
+                }
+                paint.setStyle(Paint.Style.FILL);
+                cv.restore();
+            }
+            // 選択ツール矩形
+            if (mode == MODE_RECT && dragged) {
+                float rx1 = xForBeat(Math.min(rectBeatA, rectBeatB));
+                float rx2 = xForBeat(Math.max(rectBeatA, rectBeatB));
+                float ry1 = rh + (float)((topMidi - Math.max(rectMidiA, rectMidiB)) * ch) + ch / 2f;
+                float ry2 = rh + (float)((topMidi - Math.min(rectMidiA, rectMidiB)) * ch) + ch / 2f;
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0x336200EE);
+                cv.drawRect(rx1, ry1, rx2, ry2, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setColor(0xFF6200EE); paint.setStrokeWidth(2);
+                cv.drawRect(rx1, ry1, rx2, ry2, paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
+            // 再生ヘッド縦線（停止中も表示）
+            float phx = xForBeat(playheadBeat);
+            if (phx >= kb && phx <= getWidth()) {
+                paint.setColor(0xFFE91E63); paint.setStrokeWidth(3);
+                cv.drawLine(phx, rh, phx, getHeight(), paint);
+            }
+            // ピアノ鍵盤（左列）
+            paint.setColor(0xFFFFFFFF);
+            cv.drawRect(0, rh, kb, getHeight(), paint);
+            for (int m = mTop; m > topMidi - ROWS - 1; m--) {
+                float y = yForMidi(m);
+                if (y + ch < rh || y > getHeight()) continue;
+                if (UiMath.isBlackKey(m)) {
+                    paint.setColor(0xFF333333);
+                    cv.drawRect(0, y, kb * 0.62f, y + ch, paint);
+                } else {
+                    paint.setColor(0xFFBBBBBB); paint.setStrokeWidth(1);
+                    cv.drawLine(0, y + ch, kb, y + ch, paint);
+                    String name = Voicebank.noteName(m);
+                    boolean isC = ((m % 12) + 12) % 12 == 0;
+                    paint.setColor(isC ? 0xFF6200EE : 0xFF888888);
+                    paint.setTextSize(Math.min(dp(11), ch * 0.6f));
+                    paint.setTypeface(isC ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                    float tw = paint.measureText(name);
+                    cv.drawText(name, kb - tw - dp(4), y + ch * 0.72f, paint);
+                    paint.setTypeface(Typeface.DEFAULT);
+                }
+            }
+            paint.setColor(0xFF999999); paint.setStrokeWidth(2);
+            cv.drawLine(kb, rh, kb, getHeight(), paint);
+            // ルーラー（小節番号、太め帯）
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFFF3E5F5);
+            cv.drawRect(0, 0, getWidth(), rh, paint);
+            paint.setColor(0xFFE1BEE7);
+            cv.drawRect(0, 0, kb, rh, paint);
+            paint.setTextSize(dp(12));
+            for (int b = bStart; b <= beatOffset + BEATS; b++) {
+                float x = xForBeat(b);
+                if (x < kb || x > getWidth()) continue;
+                boolean bar = ((b % beatsPerBar) + beatsPerBar) % beatsPerBar == 0;
+                paint.setColor(bar ? 0xFF6A1B9A : 0xFFB39DDB);
+                paint.setStrokeWidth(bar ? 2 : 1);
+                cv.drawLine(x, bar ? rh * 0.35f : rh * 0.65f, x, rh, paint);
+                if (bar) {
+                    paint.setColor(0xFF4A148C);
+                    cv.drawText(String.valueOf(b / beatsPerBar + 1), x + dp(4), rh * 0.42f, paint);
+                }
+            }
+            paint.setColor(0xFFCE93D8); paint.setStrokeWidth(1);
+            cv.drawLine(0, rh, getWidth(), rh, paint);
+            // 再生ヘッド三角マーカー
+            if (phx >= kb - dp(8) && phx <= getWidth() + dp(8)) {
+                Path tri = new Path();
+                tri.moveTo(phx - dp(8), rh - dp(14));
+                tri.lineTo(phx + dp(8), rh - dp(14));
+                tri.lineTo(phx, rh);
+                tri.close();
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0xFFE91E63);
+                cv.drawPath(tri, paint);
+            }
+        }
+
+        Note handleHit(float x, float y) {
+            float cw = cellW(), ch = cellH();
+            for (int i = notes.size() - 1; i >= 0; i--) {
+                Note n = notes.get(i);
+                float nx = xForBeat(n.beat), nw = (float)n.len * cw, ny = yForMidi(n.midi);
+                if (x >= nx + nw - dp(16) && x <= nx + nw + dp(6)
+                        && y >= ny && y < ny + ch) return n;
+            }
+            return null;
+        }
+
+        Note noteHit(float x, float y) {
+            float cw = cellW(), ch = cellH();
+            for (int i = notes.size() - 1; i >= 0; i--) {
+                Note n = notes.get(i);
+                float nx = xForBeat(n.beat), nw = (float)n.len * cw, ny = yForMidi(n.midi);
+                if (x >= nx && x < nx + nw && y >= ny && y < ny + ch) return n;
+            }
+            return null;
+        }
+
+        double contMidiAt(float y) {
+            return ToolMath.continuousMidiAtY(topMidi, y - rulerH(), cellH());
+        }
+        void penDraw(float x, float y) {
+            double beat = beatAtX(x);
+            Note target = null;
+            for (Note n : notes)
+                if (beat >= n.beat && beat <= n.beat + n.len) target = n;
+            if (target == null) return;
+            if (!penPushed) { pushHistory(); penPushed = true; }
+            selected = target;
+            double ratio = Math.max(0, Math.min(1, (beat - target.beat) / target.len));
+            double cents = ToolMath.penCents(contMidiAt(y), target.midi);
+            if (Math.abs(cents) < 6) cents = 0;
+            for (Iterator<PitchCurve.BendPoint> it = target.bend.iterator(); it.hasNext();) {
+                if (Math.abs(it.next().ratio - ratio) < 0.03) it.remove();
+            }
+            target.bend.add(new PitchCurve.BendPoint(ratio, Math.round(cents)));
+            Collections.sort(target.bend, new Comparator<PitchCurve.BendPoint>() {
+                public int compare(PitchCurve.BendPoint a, PitchCurve.BendPoint b) {
+                    return Double.compare(a.ratio, b.ratio);
+                }
+            });
+            syncFields(); invalidate();
+            if (bendLane != null) bendLane.invalidate();
+        }
+        void eraseStroke(float x, float y, boolean first) {
+            double beat = beatAtX(x), midi = contMidiAt(y);
+            List<Note> hit = new ArrayList<Note>();
+            for (Note n : notes) {
+                boolean h = first
+                    ? ToolMath.eraserHits(n.beat, n.len, n.midi, beat, midi)
+                    : ToolMath.eraserStrokeHits(n.beat, n.len, n.midi,
+                        lastEraseBeat, lastEraseMidi, beat, midi);
+                if (h) hit.add(n);
+            }
+            lastEraseBeat = beat; lastEraseMidi = midi;
+            if (hit.isEmpty()) return;
+            if (!eraserPushed) { pushHistory(); eraserPushed = true; }
+            notes.removeAll(hit);
+            multiSelection.removeAll(hit);
+            if (hit.contains(selected)) selected = null;
+            syncFields(); invalidate();
+            if (bendLane != null) bendLane.invalidate();
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent ev) {
+            float rh = rulerH(), kb = kbW();
+            float x = ev.getX(), y = ev.getY();
+            switch (ev.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = x; downY = y; downAt = System.currentTimeMillis();
+                    dragged = false;
+                    if (y < rh && x >= kb) {
+                        mode = MODE_RULER; startOffset = beatOffset;
+                    } else if (x < kb && y >= rh) {
+                        mode = MODE_KEYS; startTop = topMidi;
+                    } else if (y >= rh && x >= kb && currentTool == TOOL_SELECT) {
+                        Note body = noteHit(x, y);
+                        if (body != null && (multiSelection.contains(body)
+                                || multiSelection.isEmpty())) {
+                            if (multiSelection.isEmpty()) multiSelection.add(body);
+                            selected = body; syncFields();
+                            mode = MODE_GROUP; groupPushed = false;
+                            groupOrig.clear();
+                            for (Note n : multiSelection)
+                                groupOrig.put(n, new double[]{n.beat, n.midi});
+                            invalidate();
+                        } else {
+                            mode = MODE_RECT;
+                            rectBeatA = rectBeatB = beatAtX(x);
+                            rectMidiA = rectMidiB = contMidiAt(y);
+                        }
+                    } else if (y >= rh && x >= kb && currentTool == TOOL_PEN) {
+                        mode = MODE_PEN; penPushed = false;
+                        penDraw(x, y);
+                    } else if (y >= rh && x >= kb && currentTool == TOOL_ERASER) {
+                        mode = MODE_ERASER; eraserPushed = false;
+                        eraseStroke(x, y, true);
+                    } else if (y >= rh && x >= kb) {
+                        Note hit = handleHit(x, y);
+                        if (hit != null) {
+                            mode = MODE_RESIZE; resizeNote = hit; startLen = hit.len;
+                            selected = hit; syncFields(); invalidate();
+                            if (bendLane != null) bendLane.invalidate();
+                        } else {
+                            Note body = noteHit(x, y);
+                            if (body != null) {
+                                mode = MODE_MOVE; moveNote = body;
+                                moveFromBeat = body.beat; moveFromMidi = body.midi;
+                                movePreviewMidi = body.midi; moveValid = true;
+                                selected = body; syncFields(); invalidate();
+                                if (bendLane != null) bendLane.invalidate();
+                            } else mode = MODE_NONE;
+                        }
+                    } else mode = MODE_NONE;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (mode == MODE_RECT) {
+                        if (Math.abs(x - downX) > dp(6) || Math.abs(y - downY) > dp(6))
+                            dragged = true;
+                        rectBeatB = beatAtX(x);
+                        rectMidiB = contMidiAt(y);
+                        invalidate();
+                    } else if (mode == MODE_GROUP) {
+                        if (!dragged && (Math.abs(x - downX) > dp(8)
+                                || Math.abs(y - downY) > dp(8))) dragged = true;
+                        if (dragged) {
+                            double dBeat = Math.round((x - downX) / cellW() / 0.25) * 0.25;
+                            int dMidi = -(int) Math.round((y - downY) / cellH());
+                            Set<Integer> moving = new HashSet<Integer>();
+                            for (Note n : groupOrig.keySet()) moving.add(notes.indexOf(n));
+                            // 判定は元の位置基準: 一旦戻してから検証
+                            Map<Note, double[]> cur = new IdentityHashMap<Note, double[]>();
+                            for (Note n : groupOrig.keySet()) {
+                                cur.put(n, new double[]{n.beat, n.midi});
+                                double[] o = groupOrig.get(n);
+                                n.beat = o[0]; n.midi = (int) o[1];
+                            }
+                            boolean valid = ToolMath.groupMoveValid(
+                                noteSpansMidi(), moving, dBeat, dMidi);
+                            if (valid) {
+                                if (!groupPushed && (dBeat != 0 || dMidi != 0)) {
+                                    pushHistory(); groupPushed = true;
+                                }
+                                for (Note n : groupOrig.keySet()) {
+                                    double[] o = groupOrig.get(n);
+                                    n.beat = o[0] + dBeat;
+                                    n.midi = (int) o[1] + dMidi;
+                                }
+                                moveValid = true;
+                            } else {
+                                for (Note n : groupOrig.keySet()) {
+                                    double[] c = cur.get(n);
+                                    n.beat = c[0]; n.midi = (int) c[1];
+                                }
+                                moveValid = false;
+                            }
+                            invalidate();
+                            if (bendLane != null) bendLane.invalidate();
+                        }
+                    } else if (mode == MODE_PEN) {
+                        penDraw(x, y);
+                    } else if (mode == MODE_ERASER) {
+                        eraseStroke(x, y, false);
+                    } else if (mode == MODE_RULER) {
+                        if (Math.abs(x - downX) > dp(8)) dragged = true;
+                        if (dragged) {
+                            beatOffset = UiMath.scrollOffset(startOffset, x - downX, cellW());
+                            manualScrollAt = System.currentTimeMillis();
+                            invalidate();
+                            if (bendLane != null) bendLane.invalidate();
+                        }
+                    } else if (mode == MODE_KEYS) {
+                        if (Math.abs(y - downY) > dp(6)) dragged = true;
+                        if (dragged) {
+                            topMidi = UiMath.rangeTop(startTop, y - downY, cellH(), 48, 96);
+                            invalidate();
+                        }
+                    } else if (mode == MODE_MOVE && moveNote != null) {
+                        if (!dragged && (Math.abs(x - downX) > dp(8)
+                                || Math.abs(y - downY) > dp(8))) dragged = true;
+                        if (dragged) {
+                            moveNote.beat = UiMath.movedBeat(
+                                moveFromBeat, x - downX, cellW(), 0.25);
+                            moveNote.midi = UiMath.movedMidi(
+                                moveFromMidi, y - downY, cellH(), 24, 108);
+                            moveValid = !overlapsOthers(moveNote, moveNote.beat, moveNote.len);
+                            if (moveNote.midi != movePreviewMidi) {
+                                movePreviewMidi = moveNote.midi;
+                                previewSine(moveNote.midi);
+                            }
+                            invalidate();
+                            if (bendLane != null) bendLane.invalidate();
+                        }
+                    } else if (mode == MODE_RESIZE && resizeNote != null) {
+                        double newLen = clampLenFor(resizeNote, UiMath.resizedLength(
+                            startLen, x - downX, cellW(), 0.25, 0.25));
+                        if (!dragged && newLen != resizeNote.len) {
+                            pushHistory();   // 1ドラッグ=1回分
+                            dragged = true;
+                        }
+                        resizeNote.len = newLen;
+                        invalidate();
+                        if (bendLane != null) bendLane.invalidate();
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (mode == MODE_RECT) {
+                        if (dragged) {
+                            List<Integer> idx = ToolMath.rectSelect(noteSpansMidi(),
+                                rectBeatA, rectBeatB, rectMidiA, rectMidiB);
+                            multiSelection.clear();
+                            for (int i : idx) multiSelection.add(notes.get(i));
+                            selected = idx.isEmpty() ? null : notes.get(idx.get(0));
+                            syncFields();
+                            setStatus(Strings.selectedCount(multiSelection.size()));
+                        } else {
+                            Note body = noteHit(x, y);
+                            multiSelection.clear();
+                            selected = body;
+                            if (body != null) multiSelection.add(body);
+                            syncFields();
+                        }
+                        mode = MODE_NONE; invalidate();
+                        if (bendLane != null) bendLane.invalidate();
+                        return true;
+                    }
+                    if (mode == MODE_GROUP) {
+                        if (!dragged) {
+                            Note body = noteHit(x, y);
+                            if (body != null) {
+                                multiSelection.clear();
+                                multiSelection.add(body);
+                                selected = body; syncFields();
+                            }
+                        } else if (!moveValid) {
+                            setStatus(Strings.overlapReverted);
+                        } else {
+                            setStatus(Strings.selectedCount(multiSelection.size()));
+                        }
+                        groupOrig.clear();
+                        mode = MODE_NONE; invalidate();
+                        if (bendLane != null) bendLane.invalidate();
+                        return true;
+                    }
+                    if (mode == MODE_PEN || mode == MODE_ERASER) {
+                        mode = MODE_NONE; penPushed = false; eraserPushed = false;
+                        invalidate();
+                        if (bendLane != null) bendLane.invalidate();
+                        return true;
+                    }
+                    if (mode == MODE_RULER) {
+                        if (!dragged) seekToBeat(Math.max(0, beatAtX(x)));
+                        mode = MODE_NONE;
+                        return true;
+                    }
+                    if (mode == MODE_KEYS) {
+                        if (!dragged) previewSine(midiAtY(y));
+                        mode = MODE_NONE;
+                        return true;
+                    }
+                    if (mode == MODE_RESIZE) {
+                        resizeNote = null; mode = MODE_NONE;
+                        invalidate();
+                        if (bendLane != null) bendLane.invalidate();
+                        return true;
+                    }
+                    if (mode == MODE_MOVE && moveNote != null) {
+                        Note n = moveNote;
+                        mode = MODE_NONE; moveNote = null;
+                        if (!dragged) {
+                            long now = System.currentTimeMillis();
+                            if (now - downAt > 500) {
+                                // 長押しはプロパティ（ダブルタップとは競合させない）
+                                lastTapNote = null;
+                                showNoteProperties();
+                            } else if (lastTapNote == n && now - lastTapAt < 350) {
+                                // ダブルタップで歌詞選択
+                                lastTapNote = null;
+                                showLyricPicker(n);
+                            } else {
+                                lastTapAt = now; lastTapNote = n;
+                            }
+                        } else if (!moveValid) {
+                            n.beat = moveFromBeat; n.midi = moveFromMidi;
+                            setStatus(Strings.overlapReverted);
+                        } else if (n.beat != moveFromBeat || n.midi != moveFromMidi) {
+                            // 1ドラッグ=履歴1回分（元の状態を積んでから確定位置へ）
+                            double fb = n.beat; int fm = n.midi;
+                            n.beat = moveFromBeat; n.midi = moveFromMidi;
+                            pushHistory();
+                            n.beat = fb; n.midi = fm;
+                        }
+                        invalidate();
+                        if (bendLane != null) bendLane.invalidate();
+                        return true;
+                    }
+                    if (x < kb || y < rh) return true;
+                    if (Math.abs(x - downX) > dp(24) || Math.abs(y - downY) > dp(24))
+                        return true;
+                    double beatF = beatAtX(x);
+                    int midi = midiAtY(y);
+                    if (beatF < 0 || midi < 24 || midi > 108) return true;
+                    boolean longPress = System.currentTimeMillis() - downAt > 500;
+                    if (!longPress) {
+                        double beat = Math.floor(beatF);
+                        if (NoteLayout.overlaps(beat, 1, spans(), -1)) {
+                            setStatus(Strings.overlapBlocked);
+                            return true;
+                        }
+                        pushHistory();
+                        String lyric = Lyrics.convertLyric(
+                            lyricField.getText().toString(), lyricRomaji);
+                        Note n = new Note(beat, midi,
+                            lyric.isEmpty() ? "あ" : lyric);
+                        n.flags = flagsField.getText().toString().trim();
+                        notes.add(n); selected = n;
+                        syncFields(); invalidate();
+                        if (bendLane != null) bendLane.invalidate();
+                        previewSine(midi);
+                    }
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    if (mode == MODE_GROUP) {
+                        for (Map.Entry<Note, double[]> e : groupOrig.entrySet()) {
+                            e.getKey().beat = e.getValue()[0];
+                            e.getKey().midi = (int) e.getValue()[1];
+                        }
+                        groupOrig.clear();
+                    }
+                    if (mode == MODE_MOVE && moveNote != null && dragged) {
+                        moveNote.beat = moveFromBeat; moveNote.midi = moveFromMidi;
+                    }
+                    mode = MODE_NONE; resizeNote = null; moveNote = null;
+                    invalidate();
+                    if (bendLane != null) bendLane.invalidate();
+                    return true;
+            }
+            return true;
+        }
+    }
+
+    // ---------- ピッチベンドレーン ----------
+    void resetBend() {
+        if (selected == null) { setStatus(Strings.selectNote); return; }
+        if (!selected.bend.isEmpty()) pushHistory();
+        selected.bend.clear();
+        if (bendLane != null) bendLane.invalidate();
+        if (roll != null) roll.invalidate();
+        setStatus(Strings.bendResetDone);
+    }
+    /** 隣接する前ノートとの音程差（cent）。無ければ0。 */
+    double portFromCents(Note n) {
+        Note prev = null;
+        for (Note o : notes) {
+            if (o == n) continue;
+            if (o.beat + o.len <= n.beat + 0.001
+                    && (prev == null || o.beat > prev.beat)) prev = o;
+        }
+        if (prev == null || Math.abs(prev.beat + prev.len - n.beat) >= 0.001)
+            return 0;
+        return (prev.midi - n.midi) * 100.0;
+    }
+    double portMsFor(Note n) {
+        return Double.isNaN(n.portamentoMs) ? portamentoMs : n.portamentoMs;
+    }
+    class BendLaneView extends View {
+        int rangeCents = 200;
+        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        BendLaneView(Context c) { super(c); }
+        float xForBeat(double beat) { return roll.kbW() + (float)(beat - roll.beatOffset) * roll.cellW(); }
+        boolean strokePushed = false;
+        float yForCents(double cents) {
+            return getHeight() / 2f - (float)(cents / rangeCents) * (getHeight() / 2f - dp(4));
+        }
+        @Override protected void onDraw(Canvas cv) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFFFAFAFA);
+            cv.drawRect(0, 0, getWidth(), getHeight(), paint);
+            for (int b = (int)Math.floor(roll.beatOffset); b <= roll.beatOffset + RollView.BEATS; b++) {
+                float x = xForBeat(b);
+                if (x < roll.kbW() || x > getWidth()) continue;
+                boolean bar = ((b % beatsPerBar) + beatsPerBar) % beatsPerBar == 0;
+                paint.setColor(bar ? 0xFFCCCCCC : 0xFFEEEEEE);
+                paint.setStrokeWidth(1);
+                cv.drawLine(x, 0, x, getHeight(), paint);
+            }
+            // ±range / 0 ライン
+            paint.setTextSize(dp(10));
+            double[] lines = {rangeCents, rangeCents / 2.0, 0, -rangeCents / 2.0, -rangeCents};
+            for (double c : lines) {
+                float y = yForCents(c);
+                paint.setColor(c == 0 ? 0xFF9E9E9E : 0xFFE0E0E0);
+                paint.setStrokeWidth(c == 0 ? 2 : 1);
+                cv.drawLine(roll.kbW(), y, getWidth(), y, paint);
+                paint.setColor(0xFF888888);
+                cv.drawText((c > 0 ? "+" : "") + (int)c, dp(2), y - dp(2), paint);
+            }
+            // ノート区間
+            for (Note n : notes) {
+                float x1 = xForBeat(n.beat), x2 = xForBeat(n.beat + n.len);
+                if (x2 < 0 || x1 > getWidth()) continue;
+                paint.setColor(n == selected ? 0x33FF8A3D : 0x224A90D9);
+                cv.drawRect(x1, 0, x2, getHeight(), paint);
+            }
+            // 選択ノートのベンドカーブ（ビブラート合成込みの実効カーブは点線風に薄く）
+            if (selected != null) {
+                Note n = selected;
+                double noteSec = n.len * 60.0 / bpm();
+                Path curve = new Path();
+                Path eff = new Path();
+                int steps = Math.max(16, (int)(n.len * 32));
+                for (int i = 0; i <= steps; i++) {
+                    double ratio = (double)i / steps;
+                    float x = xForBeat(n.beat + ratio * n.len);
+                    float y = yForCents(PitchCurve.bendCentsAt(n.bend, ratio));
+                    if (i == 0) curve.moveTo(x, y); else curve.lineTo(x, y);
+                    float ye = yForCents(PitchCurve.centsAt(n.bend, n.vibrato, ratio,
+                        noteSec, portFromCents(n), portMsFor(n)));
+                    if (i == 0) eff.moveTo(x, ye); else eff.lineTo(x, ye);
+                }
+                // 実効カーブ（ベンド＋ビブラート＋ポルタメント）は常に薄ピンク
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setColor(0x99E91E63); paint.setStrokeWidth(2);
+                cv.drawPath(eff, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setColor(0xFF6200EE); paint.setStrokeWidth(3);
+                cv.drawPath(curve, paint);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0xFF6200EE);
+                for (PitchCurve.BendPoint p : n.bend) {
+                    cv.drawCircle(xForBeat(n.beat + p.ratio * n.len), yForCents(p.cents), dp(4), paint);
+                }
+            } else {
+                paint.setColor(0xFFAAAAAA); paint.setTextSize(dp(12));
+                cv.drawText(Strings.bendLaneHint, roll.kbW() + dp(8), getHeight() / 2f, paint);
+            }
+            // 再生ヘッド
+            float hx = xForBeat(playheadBeat);
+            if (hx >= 0 && hx <= getWidth()) {
+                paint.setColor(0xFFE91E63); paint.setStrokeWidth(2);
+                cv.drawLine(hx, 0, hx, getHeight(), paint);
+            }
+        }
+        @Override public boolean onTouchEvent(MotionEvent ev) {
+            if (ev.getAction() == MotionEvent.ACTION_UP
+                    || ev.getAction() == MotionEvent.ACTION_CANCEL) {
+                strokePushed = false;
+                return true;
+            }
+            if (ev.getAction() != MotionEvent.ACTION_DOWN
+                    && ev.getAction() != MotionEvent.ACTION_MOVE) return true;
+            double beat = roll.beatOffset + (ev.getX() - roll.kbW()) / roll.cellW();
+            Note target = selected;
+            if (target == null || beat < target.beat || beat > target.beat + target.len) {
+                Note found = null;
+                for (Note n : notes) if (beat >= n.beat && beat <= n.beat + n.len) found = n;
+                if (found != null) { target = found; selected = found; syncFields(); roll.invalidate(); }
+            }
+            if (target == null) { setStatus(Strings.placeFirst); return true; }
+            if (!strokePushed) { pushHistory(); strokePushed = true; }  // 1ストローク=1回分
+            double ratio = Math.max(0, Math.min(1, (beat - target.beat) / target.len));
+            double cents = (getHeight() / 2f - ev.getY()) / (getHeight() / 2f - dp(4)) * rangeCents;
+            cents = Math.max(-rangeCents, Math.min(rangeCents, cents));
+            if (Math.abs(cents) < 6) cents = 0;
+            // 近い既存点を置き換えながら描く
+            for (Iterator<PitchCurve.BendPoint> it = target.bend.iterator(); it.hasNext();) {
+                if (Math.abs(it.next().ratio - ratio) < 0.04) it.remove();
+            }
+            target.bend.add(new PitchCurve.BendPoint(ratio, Math.round(cents)));
+            Collections.sort(target.bend, new Comparator<PitchCurve.BendPoint>() {
+                public int compare(PitchCurve.BendPoint a, PitchCurve.BendPoint b) {
+                    return Double.compare(a.ratio, b.ratio);
+                }
+            });
+            invalidate(); roll.invalidate();
+            return true;
+        }
+    }
+
+    // ---------- 歌詞選択（ダブルタップ） ----------
+    static final String[] KANA = {
+        "あ","い","う","え","お","か","き","く","け","こ","さ","し","す","せ","そ",
+        "た","ち","つ","て","と","な","に","ぬ","ね","の","は","ひ","ふ","へ","ほ",
+        "ま","み","む","め","も","や","ゆ","よ","ら","り","る","れ","ろ","わ","を","ん",
+        "が","ぎ","ぐ","げ","ご","ざ","じ","ず","ぜ","ぞ","だ","ぢ","づ","で","ど",
+        "ば","び","ぶ","べ","ぼ","ぱ","ぴ","ぷ","ぺ","ぽ",
+        "きゃ","きゅ","きょ","しゃ","しゅ","しょ","ちゃ","ちゅ","ちょ",
+        "にゃ","にゅ","にょ","ひゃ","ひゅ","ひょ","みゃ","みゅ","みょ",
+        "りゃ","りゅ","りょ","ぎゃ","ぎゅ","ぎょ","じゃ","じゅ","じょ",
+        "びゃ","びゅ","びょ","ぴゃ","ぴゅ","ぴょ",
+        "ふぁ","ふぃ","ふぇ","ふぉ","てぃ","でぃ","とぅ",
+        "ゔぁ","ゔぃ","ゔ","ゔぇ","ゔぉ","っ","ぁ","ぃ","ぅ","ぇ","ぉ","ゃ","ゅ","ょ"};
+    void applyLyric(Note n, String lyric) {
+        if (lyric == null || lyric.trim().isEmpty()) return;
+        lyric = lyric.trim();
+        if (!lyric.equals(n.lyric)) {
+            pushHistory();
+            n.lyric = lyric;
+        }
+        selected = n;
+        syncFields();
+        if (roll != null) roll.invalidate();
+        if (bendLane != null) bendLane.invalidate();
+        previewSine(n.midi);
+    }
+    void showLyricPicker(final Note n) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(16), dp(8), dp(16), dp(8));
+        final EditText input = new EditText(this);
+        input.setHint(Strings.lyricInputHint);
+        input.setText(n.lyric);
+        input.setSelectAllOnFocus(true);
+        form.addView(input);
+
+        final List<String> candidates = bank != null
+            ? bank.lyricCandidates() : Arrays.asList(KANA);
+        final List<String> shown = new ArrayList<String>(candidates);
+        final ArrayAdapter<String> adapter = new ArrayAdapter<String>(this,
+            android.R.layout.simple_list_item_1, shown);
+        if (bank != null) {
+            final EditText search = new EditText(this);
+            search.setHint(Strings.lyricSearchHint);
+            search.addTextChangedListener(new android.text.TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                public void onTextChanged(CharSequence s, int a, int b, int c) {
+                    shown.clear();
+                    String q = Lyrics.convertLyric(s.toString(), lyricRomaji);
+                    for (String cand : candidates)
+                        if (q.isEmpty() || cand.contains(q)) shown.add(cand);
+                    adapter.notifyDataSetChanged();
+                }
+                public void afterTextChanged(android.text.Editable s) {}
+            });
+            form.addView(search);
+        }
+        final AlertDialog[] holder = new AlertDialog[1];
+        AdapterView.OnItemClickListener pickListener =
+            new AdapterView.OnItemClickListener() {
+                public void onItemClick(AdapterView<?> parent, View v,
+                        int pos, long id) {
+                    applyLyric(n, shown.get(pos));
+                    if (holder[0] != null) holder[0].dismiss();
+                }
+            };
+        if (bank != null) {
+            ListView list = new ListView(this);
+            list.setAdapter(adapter);
+            list.setOnItemClickListener(pickListener);
+            form.addView(list, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(320)));
+        } else {
+            GridView grid = new GridView(this);
+            grid.setNumColumns(5);
+            grid.setAdapter(adapter);
+            grid.setOnItemClickListener(pickListener);
+            form.addView(grid, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(320)));
+        }
+        holder[0] = new AlertDialog.Builder(this)
+            .setTitle(Strings.lyricSelect + " (" + Voicebank.noteName(n.midi) + ")")
+            .setView(form)
+            .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    applyLyric(n, Lyrics.convertLyric(
+                        input.getText().toString(), lyricRomaji));
+                }
+            })
+            .setNegativeButton(Strings.cancel, null)
+            .create();
+        showAnimated(holder[0]);
+    }
+
+    // ---------- ノートプロパティ ----------
+    SeekBar seekRow(LinearLayout parent, String name, int min, int max, int value,
+            String unit) {
+        return seekRow(parent, name, min, max, value, unit, null);
+    }
+    SeekBar seekRow(LinearLayout parent, final String name, int min, int max, int value,
+            final String unit, final Runnable onChange) {
+        final TextView tv = label(name + ": " + value + unit);
+        parent.addView(tv);
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(max - min);
+        sb.setProgress(Math.max(0, Math.min(max - min, value - min)));
+        sb.setTag(min);
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                tv.setText(name + ": " + (p + (Integer)s.getTag()) + unit);
+                if (onChange != null) onChange.run();
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        parent.addView(sb);
+        return sb;
+    }
+    int seekValue(SeekBar sb) { return sb.getProgress() + (Integer)sb.getTag(); }
+    /** エンベロープ曲線のミニグラフ */
+    class EnvGraphView extends View {
+        Envelope.Env env = new Envelope.Env();
+        double noteLenMs = 500;
+        EnvGraphView() { super(NoteEditActivity.this); }
+        @Override protected void onDraw(Canvas cv) {
+            super.onDraw(cv);
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(0xFFF3E5F5);
+            cv.drawRect(0, 0, getWidth(), getHeight(), paint);
+            double dispMs = Math.max(Math.max(noteLenMs, 300),
+                env.attackMs + env.decayMs + env.releaseMs + 100);
+            paint.setColor(0xFFCE93D8); paint.setStrokeWidth(1);
+            cv.drawLine(0, getHeight() - dp(4), getWidth(), getHeight() - dp(4), paint);
+            Path path = new Path();
+            int steps = 64;
+            for (int i = 0; i <= steps; i++) {
+                double tMs = dispMs * i / steps;
+                double g = Envelope.gainAt(env, tMs, dispMs, true);
+                float x = (float)(getWidth() * i / steps);
+                float y = (float)(getHeight() - dp(4)
+                    - g * (getHeight() - dp(10)));
+                if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
+            }
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setColor(0xFF6200EE); paint.setStrokeWidth(dp(2));
+            cv.drawPath(path, paint);
+        }
+    }
+    void showNoteProperties() {
+        if (selected == null) { setStatus(Strings.selectNote); return; }
+        final Note n = selected;
+        final int[] midi = {n.midi};
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(16), dp(8), dp(16), dp(8));
+
+        form.addView(label(Strings.lyric));
+        final EditText lyricIn = new EditText(this); lyricIn.setText(n.lyric);
+        form.addView(lyricIn);
+
+        final TextView midiLabel = label(Strings.pitchLabel(Voicebank.noteName(midi[0]), midi[0]));
+        form.addView(midiLabel);
+        LinearLayout midiRow = row(
+            btn("-12", new View.OnClickListener() { public void onClick(View v) {
+                midi[0] = Math.max(24, midi[0] - 12);
+                midiLabel.setText(Strings.pitchLabel(Voicebank.noteName(midi[0]), midi[0])); } }),
+            btn("-1", new View.OnClickListener() { public void onClick(View v) {
+                midi[0] = Math.max(24, midi[0] - 1);
+                midiLabel.setText(Strings.pitchLabel(Voicebank.noteName(midi[0]), midi[0])); } }),
+            btn("+1", new View.OnClickListener() { public void onClick(View v) {
+                midi[0] = Math.min(108, midi[0] + 1);
+                midiLabel.setText(Strings.pitchLabel(Voicebank.noteName(midi[0]), midi[0])); } }),
+            btn("+12", new View.OnClickListener() { public void onClick(View v) {
+                midi[0] = Math.min(108, midi[0] + 12);
+                midiLabel.setText(Strings.pitchLabel(Voicebank.noteName(midi[0]), midi[0])); } }));
+        form.addView(midiRow);
+
+        form.addView(label(Strings.lengthBeats));
+        final EditText lenIn = new EditText(this);
+        lenIn.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+            | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        lenIn.setText(String.valueOf(n.len));
+        form.addView(lenIn);
+
+        form.addView(label(Strings.flags));
+        final EditText flagsIn = new EditText(this); flagsIn.setText(n.flags);
+        flagsIn.setHint(Strings.flagsHint2);
+        form.addView(flagsIn);
+
+        form.addView(label(Strings.portamento + " (ms)"));
+        final EditText portIn = new EditText(this);
+        portIn.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        portIn.setHint(Strings.portamentoNoteHint);
+        if (!Double.isNaN(n.portamentoMs))
+            portIn.setText(String.valueOf((int) Math.round(n.portamentoMs)));
+        form.addView(portIn);
+
+        Params eff = currentEngine.params;
+        final SeekBar volSb = seekRow(form, Strings.intensity, 0, 200,
+            (int)Math.round(Double.isNaN(n.intensity) ? eff.intensity : n.intensity), "");
+        final SeekBar modSb = seekRow(form, Strings.modulation, 0, 200,
+            (int)Math.round(Double.isNaN(n.modulation) ? eff.modulation : n.modulation), "");
+        final SeekBar velSb = seekRow(form, Strings.velocity, 0, 200,
+            (int)Math.round(Double.isNaN(n.velocity) ? eff.velocity : n.velocity), "");
+
+        final CheckBox vibCheck = new CheckBox(this);
+        vibCheck.setText(Strings.vibrato);
+        vibCheck.setChecked(n.vibrato.on);
+        form.addView(vibCheck);
+        final SeekBar vibDepth = seekRow(form, Strings.depth, 0, 200,
+            (int)Math.round(n.vibrato.depthCents), "cent");
+        final SeekBar vibPeriod = seekRow(form, Strings.period, 50, 500,
+            (int)Math.round(n.vibrato.periodMs), "ms");
+        final SeekBar vibStart = seekRow(form, Strings.startPos, 0, 90,
+            (int)Math.round(n.vibrato.startPct), "%");
+        final SeekBar vibFadeIn = seekRow(form, Strings.fadeIn, 0, 50,
+            (int)Math.round(n.vibrato.fadeInPct), "%");
+        final SeekBar vibFadeOut = seekRow(form, Strings.fadeOut, 0, 50,
+            (int)Math.round(n.vibrato.fadeOutPct), "%");
+        form.addView(btn(Strings.vibPreset, new View.OnClickListener() {
+            public void onClick(View v) {
+                vibCheck.setChecked(true);
+                setSeek(vibDepth, 35); setSeek(vibPeriod, 175);
+                setSeek(vibStart, 25); setSeek(vibFadeIn, 10); setSeek(vibFadeOut, 10);
+            }
+        }));
+        TextView envLabel = label(Strings.envelope);
+        envLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        envLabel.setPadding(0, dp(12), 0, 0);
+        form.addView(envLabel);
+        final EnvGraphView envGraph = new EnvGraphView();
+        envGraph.env = n.env.copy();
+        envGraph.noteLenMs = n.len * 60.0 / bpm() * 1000;
+        form.addView(envGraph, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(72)));
+        final SeekBar[] envSbs = new SeekBar[4];
+        final Runnable envChanged = new Runnable() {
+            public void run() {
+                envGraph.env.attackMs = seekValue(envSbs[0]);
+                envGraph.env.decayMs = seekValue(envSbs[1]);
+                envGraph.env.sustainPct = seekValue(envSbs[2]);
+                envGraph.env.releaseMs = seekValue(envSbs[3]);
+                envGraph.invalidate();
+            }
+        };
+        envSbs[0] = seekRow(form, Strings.attack, 0, 500,
+            (int)Math.round(n.env.attackMs), "ms", envChanged);
+        envSbs[1] = seekRow(form, Strings.decay, 0, 1000,
+            (int)Math.round(n.env.decayMs), "ms", envChanged);
+        envSbs[2] = seekRow(form, Strings.sustain, 0, 100,
+            (int)Math.round(n.env.sustainPct), "%", envChanged);
+        envSbs[3] = seekRow(form, Strings.release, 0, 1000,
+            (int)Math.round(n.env.releaseMs), "ms", envChanged);
+        final CheckBox envAllCheck = new CheckBox(this);
+        envAllCheck.setText(Strings.envApplyAll);
+        form.addView(envAllCheck);
+        form.addView(btn(Strings.bendReset, new View.OnClickListener() {
+            public void onClick(View v) {
+                if (!n.bend.isEmpty()) pushHistory();
+                n.bend.clear(); bendLane.invalidate(); roll.invalidate();
+                setStatus(Strings.bendResetDone);
+            }
+        }));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(form);
+        new AlertDialog.Builder(this)
+            .setTitle(Strings.propsTitle)
+            .setView(scroll)
+            .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    pushHistory();
+                    String l = Lyrics.convertLyric(lyricIn.getText().toString(),
+                        lyricRomaji);
+                    if (!l.isEmpty()) n.lyric = l;
+                    n.midi = midi[0];
+                    boolean lenWasClamped = false;
+                    try {
+                        double len = Double.parseDouble(lenIn.getText().toString());
+                        if (len >= 0.25) {
+                            double clamped = clampLenFor(n, len);
+                            lenWasClamped = clamped < len - 1e-9;
+                            n.len = clamped;
+                        }
+                    } catch (Exception ignored) {}
+                    n.flags = flagsIn.getText().toString().trim();
+                    String portText = portIn.getText().toString().trim();
+                    if (portText.isEmpty()) n.portamentoMs = Double.NaN;
+                    else {
+                        try {
+                            n.portamentoMs = Math.max(0, Math.min(500,
+                                Double.parseDouble(portText)));
+                        } catch (Exception ignored) {}
+                    }
+                    Params e = currentEngine.params;
+                    n.intensity = seekValue(volSb) == Math.round(e.intensity)
+                        ? Double.NaN : seekValue(volSb);
+                    n.modulation = seekValue(modSb) == Math.round(e.modulation)
+                        ? Double.NaN : seekValue(modSb);
+                    n.velocity = seekValue(velSb) == Math.round(e.velocity)
+                        ? Double.NaN : seekValue(velSb);
+                    n.vibrato.on = vibCheck.isChecked();
+                    n.vibrato.depthCents = seekValue(vibDepth);
+                    n.vibrato.periodMs = seekValue(vibPeriod);
+                    n.vibrato.startPct = seekValue(vibStart);
+                    n.vibrato.fadeInPct = seekValue(vibFadeIn);
+                    n.vibrato.fadeOutPct = seekValue(vibFadeOut);
+                    Envelope.Env newEnv = new Envelope.Env();
+                    newEnv.attackMs = seekValue(envSbs[0]);
+                    newEnv.decayMs = seekValue(envSbs[1]);
+                    newEnv.sustainPct = seekValue(envSbs[2]);
+                    newEnv.releaseMs = seekValue(envSbs[3]);
+                    if (envAllCheck.isChecked()) {
+                        for (Note m : notes) {
+                            m.env.attackMs = newEnv.attackMs;
+                            m.env.decayMs = newEnv.decayMs;
+                            m.env.sustainPct = newEnv.sustainPct;
+                            m.env.releaseMs = newEnv.releaseMs;
+                        }
+                    } else {
+                        n.env.attackMs = newEnv.attackMs;
+                        n.env.decayMs = newEnv.decayMs;
+                        n.env.sustainPct = newEnv.sustainPct;
+                        n.env.releaseMs = newEnv.releaseMs;
+                    }
+                    syncFields(); roll.invalidate(); bendLane.invalidate();
+                    setStatus(lenWasClamped ? Strings.lenClamped : Strings.propsApplied);
+                }
+            })
+            .setNegativeButton(Strings.cancel, null)
+            .show();
+    }
+    void setSeek(SeekBar sb, int value) {
+        sb.setProgress(Math.max(0, Math.min(sb.getMax(), value - (Integer)sb.getTag())));
+    }
+
+    // ---------- ファイル ----------
+    void pick(int req) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        // 最近使ったプロジェクトから次回も開けるよう永続化権限を要求
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(i, req);
+    }
+    void createDoc(int req, String name, String mime) {
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType(mime);
+        i.putExtra(Intent.EXTRA_TITLE, name);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(i, req);
+    }
+    byte[] readAll(Uri uri) throws IOException {
+        InputStream in = getContentResolver().openInputStream(uri);
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[65536]; int n;
+        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+        in.close();
+        return bos.toByteArray();
+    }
+    void writeAll(Uri uri, byte[] data) throws IOException {
+        OutputStream out = getContentResolver().openOutputStream(uri);
+        out.write(data); out.close();
+    }
+    @Override protected void onActivityResult(int req, int result, Intent data) {
+        super.onActivityResult(req, result, data);
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        final Uri uri = data.getData();
+        if (req == REQ_BANK) {
+            setStatus(Strings.loadingBank);
+            new Thread(new Runnable() { public void run() {
+                try {
+                    final Singers.Singer singer = Singers.importZip(
+                        NoteEditActivity.this,
+                        getContentResolver().openInputStream(uri));
+                    runOnUiThread(new Runnable() { public void run() {
+                        dirty = true;
+                        loadSinger(singer.id, null);
+                        if (pendingSingerRefresh != null) pendingSingerRefresh.run();
+                        if (pendingSingerImported != null) pendingSingerImported.run();
+                        pendingSingerRefresh = null; pendingSingerImported = null;
+                        setStatus(Strings.singerAdded(singer.name));
+                    } });
+                } catch (final Throwable e) { // OOM含め落とさない
+                    setStatus(Strings.bankLoadFail(errMsg(e)));
+                }
+            } }).start();
+        } else if (req == REQ_SDP_OUT) {
+            try {
+                writeAll(uri, Sdp.toZip(toProjectData()));
+                dirty = false;
+                AppUi.recordRecent(this, uri, data.getFlags(), projectName,
+                    bank != null ? bank.name : singerName);
+                setStatus(Strings.projectSaved(projectName));
+            } catch (Exception e) {
+                setStatus(Strings.projectSaveFail(e.getMessage()));
+            }
+        } else if (req == REQ_UST_OUT) {
+            try {
+                writeAll(uri, Ust.export(toProjectData()));
+                setStatus(Strings.ustExported());
+                AppToast.show(this, Strings.ustExported());
+            } catch (Exception e) {
+                setStatus(Strings.projectSaveFail(e.getMessage()));
+            }
+        } else if (req == REQ_SDP_IN || req == REQ_UST_IN) {
+            final int grantFlags = data.getFlags();
+            new Thread(new Runnable() { public void run() {
+                try {
+                    byte[] bytes = readAll(uri);
+                    boolean isUst = Ust.looksLikeUst(bytes);
+                    final Sdp.ProjectData proj = isUst
+                        ? Ust.parse(bytes, projectName)
+                        : Sdp.parse(bytes);
+                    if (!isUst)
+                        AppUi.recordRecent(NoteEditActivity.this, uri,
+                            grantFlags, proj.name, proj.singerName);
+                    runOnUiThread(new Runnable() { public void run() {
+                        applyProjectData(proj);
+                        setStatus(Strings.projectOpened(proj.name)
+                            + " (" + proj.notes.size() + ")");
+                    } });
+                } catch (final Exception e) {
+                    setStatus(Strings.projectOpenFail(e.getMessage()));
+                }
+            } }).start();
+        } else if (req == REQ_SDE) {
+            try {
+                Sde s = Sde.parse(readAll(uri));
+                File dir = engineDir(); dir.mkdirs();
+                String fn = s.id + ".sde";
+                FileOutputStream fos = new FileOutputStream(new File(dir, fn));
+                fos.write(s.rawZip); fos.close();
+                s.fileName = fn;
+                loadEngines();
+                int idx = 0;
+                for (int i = 0; i < engines.size(); i++)
+                    if (engines.get(i).id.equals(s.id)) idx = i;
+                currentEngine = engines.get(idx);
+                saveEnginePref();
+                setStatus(Strings.engineAdded(s.name, s.version));
+            } catch (Exception e) {
+                setStatus(Strings.sdeLoadFail(e.getMessage()));
+            }
+        } else if (req == REQ_WAV) {
+            setStatus(Strings.exportingWav);
+            final RenderDialog renderDialog = new RenderDialog();
+            renderDialog.begin();
+            new Thread(new Runnable() { public void run() {
+                try {
+                    writeAll(uri, Voicebank.encodeWav(renderSong(renderDialog)));
+                    renderDialog.finish();
+                    setStatus(lastMissingCount > 0
+                        ? Strings.aliasMissing(lastMissingCount)
+                        : Strings.wavExported);
+                } catch (RenderCancelled e) {
+                    renderDialog.finish();
+                    setStatus(Strings.renderCancelled);
+                } catch (Exception e) {
+                    renderDialog.finish();
+                    setStatus(Strings.wavExportFail(e.getMessage()));
+                }
+            } }).start();
+        } else if (req == REQ_SDE_OUT) {
+            try {
+                writeAll(uri, exportSde().toZip());
+                pendingSdeParams = null;
+                setStatus(Strings.sdeExported);
+            } catch (Exception e) { setStatus(Strings.sdeExportFail(e.getMessage())); }
+        }
+    }
+
+    // ---------- エンジン管理 ----------
+    File engineDir() { return new File(getFilesDir(), "engines"); }
+    void loadEngines() {
+        engines.clear();
+        engines.add(Sde.builtin());
+        engines.add(Sde.builtinTsuru());
+        File[] fs = engineDir().listFiles();
+        if (fs != null) {
+            Arrays.sort(fs);
+            for (File f : fs) {
+                if (!f.getName().toLowerCase(Locale.ROOT).endsWith(".sde")) continue;
+                try {
+                    FileInputStream in = new FileInputStream(f);
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[16384]; int n;
+                    while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                    in.close();
+                    Sde s = Sde.parse(bos.toByteArray());
+                    s.fileName = f.getName();
+                    engines.add(s);
+                } catch (Exception ignored) {}
+            }
+        }
+        String prefId = getSharedPreferences("syndroid", MODE_PRIVATE)
+            .getString("engineId", Sde.BUILTIN_ID);
+        currentEngine = engines.get(0);
+        for (Sde s : engines) if (s.id.equals(prefId)) currentEngine = s;
+    }
+    void saveEnginePref() {
+        getSharedPreferences("syndroid", MODE_PRIVATE).edit()
+            .putString("engineId", currentEngine.id)
+            .putString("engineName", currentEngine.name)
+            .apply();
+    }
+    void deleteEngine() {
+        if (currentEngine.isBuiltin()) {
+            setStatus(Strings.builtinCantDelete); return;
+        }
+        new File(engineDir(), currentEngine.fileName).delete();
+        loadEngines(); saveEnginePref();
+        setStatus(Strings.engineDeleted);
+    }
+    Sde exportSde() {
+        Sde s = new Sde();
+        boolean builtin = currentEngine.isBuiltin();
+        s.id = builtin ? "lisyn" : currentEngine.id;
+        s.name = currentEngine.name; s.version = currentEngine.version;
+        s.author = currentEngine.author; s.type = "lisyn";
+        s.description = currentEngine.description;
+        s.params = pendingSdeParams != null
+            ? pendingSdeParams.copy() : currentEngine.params.copy();
+        return s;
+    }
+
+    // ---------- レンダリング進捗ダイアログ ----------
+    interface RenderProgress {
+        void onProgress(int done, int total);
+        boolean isCancelled();
+    }
+    static class RenderCancelled extends RuntimeException {}
+
+    /**
+     * レンダリング中ダイアログ。300ms以上かかる場合のみ表示し
+     * （短いレンダリングでチカチカしない）、キャンセルボタンで中断できる。
+     */
+    class RenderDialog implements RenderProgress {
+        final java.util.concurrent.atomic.AtomicBoolean cancelled =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicBoolean finished =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+        AlertDialog dialog;
+        ProgressBar bar;
+        TextView label;
+        long shownAt = 0;
+        final Runnable showTask = new Runnable() {
+            public void run() {
+                if (finished.get() || isFinishing()) return;
+                LinearLayout form = new LinearLayout(NoteEditActivity.this);
+                form.setOrientation(LinearLayout.VERTICAL);
+                form.setPadding(dp(24), dp(16), dp(24), dp(8));
+                label = new TextView(NoteEditActivity.this);
+                label.setText(Strings.renderingProgress(0, 0));
+                form.addView(label);
+                bar = new ProgressBar(NoteEditActivity.this, null,
+                    android.R.attr.progressBarStyleHorizontal);
+                bar.setIndeterminate(true);
+                form.addView(bar);
+                dialog = new AlertDialog.Builder(NoteEditActivity.this)
+                    .setTitle(Strings.renderingTitle)
+                    .setView(form)
+                    .setCancelable(false)
+                    .setNegativeButton(Strings.cancel,
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d, int w) {
+                                cancelled.set(true);
+                            }
+                        })
+                    .create();
+                shownAt = System.currentTimeMillis();
+                dialog.show();
+            }
+        };
+        void begin() { handler.postDelayed(showTask, 300); }
+        public boolean isCancelled() { return cancelled.get(); }
+        public void onProgress(final int done, final int total) {
+            runOnUiThread(new Runnable() { public void run() {
+                if (dialog != null && dialog.isShowing()) {
+                    if (label != null)
+                        label.setText(Strings.renderingProgress(done, total));
+                    if (bar != null && total > 0) {
+                        bar.setIndeterminate(false);
+                        bar.setMax(total);
+                        bar.setProgress(done);
+                    }
+                }
+            } });
+        }
+        void finish() {
+            finished.set(true);
+            handler.removeCallbacks(showTask);
+            runOnUiThread(new Runnable() { public void run() {
+                if (dialog != null && dialog.isShowing()) {
+                    long wait = shownAt + 500 - System.currentTimeMillis();
+                    if (wait > 0) {
+                        handler.postDelayed(new Runnable() {
+                            public void run() {
+                                if (dialog != null) dialog.dismiss();
+                            }
+                        }, wait);
+                    } else {
+                        dialog.dismiss();
+                    }
+                }
+            } });
+        }
+    }
+
+    // ---------- 合成 ----------
+    double bpm() {
+        try { double v = Double.parseDouble(bpmField.getText().toString()); return v > 0 ? v : 120; }
+        catch (Exception e) { return 120; }
+    }
+    double[] renderSong() throws IOException { return renderSong(null); }
+    double[] renderSong(RenderProgress progress) throws IOException {
+        applyFieldsSilent();
+        List<Note> sorted = new ArrayList<Note>(notes);
+        Collections.sort(sorted, new Comparator<Note>() {
+            public int compare(Note a, Note b) { return Double.compare(a.beat, b.beat); }
+        });
+        double bpm = bpm(), spb = 60.0 / bpm;
+        double totalBeat = 0;
+        for (Note n : sorted) totalBeat = Math.max(totalBeat, n.beat + n.len);
+        lastTotalBeat = totalBeat;
+        int total = (int)((totalBeat * spb + 0.5) * FaveEngine.SR);
+        int mixLen = Math.max(total, FaveEngine.SR / 2);
+        lastMissingCount = 0;
+        List<Envelope.Clip> clips = new ArrayList<Envelope.Clip>();
+        String prevVowel = "";
+        Note prevNote = null;
+        Envelope.Clip prevClip = null;
+        int noteIndex = 0;
+        for (Note n : sorted) {
+            if (progress != null) {
+                if (progress.isCancelled()) throw new RenderCancelled();
+                progress.onProgress(noteIndex, sorted.size());
+            }
+            noteIndex++;
+            boolean adjacentPrev = prevNote != null
+                && Math.abs(prevNote.beat + prevNote.len - n.beat) < 0.001;
+            double[] seg; FaveEngine.Frq frq; double fixedMs, preMs = 0, overlapMs = 0;
+            Voicebank.Oto oto = bank != null
+                ? bank.resolve(n.lyric, n.midi, prevVowel, aliasMode) : null;
+            if (bank != null && oto == null && aliasMode.isOnly()) {
+                // 「のみ」モードで該当エイリアスが無いノートは無音（通知は呼び出し側）
+                lastMissingCount++;
+                prevVowel = Voicebank.vowelOf(n.lyric);
+                prevNote = n; prevClip = null;
+                continue;
+            }
+            if (oto != null) {
+                Voicebank.Segment s = bank.segment(oto);
+                seg = s.samples; frq = s.frq; fixedMs = s.fixedMs;
+                preMs = Math.max(0, Double.isNaN(n.preutteranceMs)
+                    ? oto.preutterance : n.preutteranceMs);
+                overlapMs = Math.max(0, Double.isNaN(n.overlapMs)
+                    ? oto.overlap : n.overlapMs);
+            } else {
+                seg = builtinVoice(n.lyric);
+                frq = builtinFrq.get(n.lyric);
+                if (frq == null) { frq = FaveEngine.analyzeYin(seg); builtinFrq.put(n.lyric, frq); }
+                fixedMs = 60;
+                preMs = 30; overlapMs = 30;  // 内蔵ボイスも接続を滑らかに
+            }
+            final double freq = 440.0 * Math.pow(2, (n.midi - 69) / 12.0);
+            Params p = currentEngine.params.withFlags(n.flags);
+            if (!Double.isNaN(n.intensity)) p.intensity = n.intensity;
+            if (!Double.isNaN(n.modulation)) p.modulation = n.modulation;
+            if (!Double.isNaN(n.velocity)) p.velocity = n.velocity;
+            double targetMs = n.len * spb * 1000 + preMs;
+            // ポルタメント: 隣接する前ノートから滑らかに遷移
+            double prevFreq = 0, portMs = 0;
+            if (adjacentPrev && prevNote.midi != n.midi) {
+                prevFreq = 440.0 * Math.pow(2, (prevNote.midi - 69) / 12.0);
+                portMs = Double.isNaN(n.portamentoMs) ? portamentoMs : n.portamentoMs;
+            }
+            FaveEngine.F0Curve curve = PitchCurve.curve(freq, n.bend, n.vibrato,
+                n.len * spb, preMs / 1000.0, prevFreq, portMs);
+            double[] rendered = currentEngine.isTsuru()
+                ? TsuruEngine.render(seg, frq, p, targetMs, fixedMs, bpm, curve)
+                : FaveEngine.render(seg, frq, p, targetMs, fixedMs, bpm, curve);
+            Envelope.Clip clip = new Envelope.Clip();
+            clip.samples = rendered;
+            clip.beatSample = (int)Math.round(n.beat * spb * FaveEngine.SR);
+            clip.startSample = (int)Math.round(
+                (n.beat * spb - preMs / 1000) * FaveEngine.SR);
+            clip.overlapMs = overlapMs;
+            clip.env = n.env.copy();
+            clip.adjacentPrev = adjacentPrev && prevClip != null;
+            if (clip.adjacentPrev) {
+                prevClip.adjacentNext = true;
+                prevClip.nextOverlapMs = overlapMs;
+            }
+            clips.add(clip);
+            prevVowel = Voicebank.vowelOf(n.lyric);
+            prevNote = n; prevClip = clip;
+        }
+        if (progress != null) {
+            if (progress.isCancelled()) throw new RenderCancelled();
+            progress.onProgress(sorted.size(), sorted.size());
+        }
+        // 隣接ノート間は等パワークロスフェード（Envelope.mix）
+        double[] mix = Envelope.mix(clips, mixLen, FaveEngine.SR);
+        double peak = 0;
+        for (double v : mix) peak = Math.max(peak, Math.abs(v));
+        if (peak > 0.89) for (int i = 0; i < mix.length; i++) mix[i] *= 0.89 / peak;
+        return mix;
+    }
+    void applyFieldsSilent() {
+        // レンダリングスレッドからUIを触らないための空実装（反映はボタンで行う）
+    }
+
+    /** 内蔵フォルマントボイス（C4収録想定の合成サンプル） */
+    double[] builtinVoice(String lyric) {
+        double[] cached = builtinCache.get(lyric);
+        if (cached != null) return cached;
+        String v = Voicebank.vowelOf(lyric);
+        double[][] formants = {
+            {800,1200,2500}, {300,2300,3000}, {350,800,2400}, {500,1800,2600}, {450,900,2400}};
+        int vi = "aiueo".indexOf(v); if (vi < 0) vi = 0;
+        double[] f = formants[vi];
+        int len = (int)(0.7 * FaveEngine.SR);
+        double[] out = new double[len];
+        double f0 = 261.63;
+        boolean consonant = lyric.length() > 0 && !"あいうえおん".contains(lyric);
+        Random rnd = new Random(lyric.hashCode());
+        double noiseSm = 0;
+        for (int i = 0; i < len; i++) {
+            double t = (double)i / FaveEngine.SR;
+            double env = Math.min(1, i / (0.02 * FaveEngine.SR))
+                       * Math.min(1, (len - i) / (0.08 * FaveEngine.SR));
+            double s = 0;
+            for (int h = 1; h <= 40; h++) {
+                double freq = f0 * h;
+                if (freq > 8000) break;
+                double gain = 0.15;
+                for (double fm : f) {
+                    double d = (freq - fm) / 300;
+                    gain += Math.exp(-d * d);
+                }
+                s += Math.sin(2 * Math.PI * freq * t) * gain / h;
+            }
+            s *= 0.35 * env;
+            if (consonant && i < 0.06 * FaveEngine.SR) {
+                noiseSm = noiseSm * 0.7 + (rnd.nextDouble() * 2 - 1) * 0.3;
+                double w = i / (0.06 * FaveEngine.SR);
+                s = s * w + noiseSm * 0.25 * (1 - w);
+            }
+            out[i] = s;
+        }
+        builtinCache.put(lyric, out);
+        return out;
+    }
+
+    // ---------- 再生 ----------
+    static String formatTime(double sec) {
+        if (sec < 0) sec = 0;
+        int ms = (int)Math.round(sec * 1000);
+        return String.format(Locale.ROOT, "%02d:%02d.%03d",
+            ms / 60000, (ms / 1000) % 60, ms % 1000);
+    }
+    void seekToStart() {
+        if (roll != null) roll.beatOffset = 0;
+        seekToBeat(0);
+    }
+    void startPlay() {
+        if (notes.isEmpty()) { setStatus(Strings.noNotes); return; }
+        applyFields(false);
+        stopPreview();
+        playing = true;
+        seekRequested = false;
+        activeBpm = bpm();
+        double totalBeat = 0;
+        for (Note n : notes) totalBeat = Math.max(totalBeat, n.beat + n.len);
+        if (playheadBeat >= totalBeat) playheadBeat = 0;
+        final double startBeat = playheadBeat;
+        playSamplePos = (int)Math.round(startBeat * 60.0 / activeBpm * FaveEngine.SR);
+        playButton.setText(Strings.stop);
+        setStatus(Strings.rendering);
+        handler.removeCallbacks(timeUpdater);
+        handler.post(timeUpdater);
+        final RenderDialog renderDialog = new RenderDialog();
+        renderDialog.begin();
+        new Thread(new Runnable() { public void run() {
+            AudioTrack tr = null;
+            try {
+                double[] song = renderSong(renderDialog);
+                renderDialog.finish();
+                if (!playing) return;
+                int loopEnd = song.length;
+                if (lastTotalBeat > 0) {
+                    int beatEnd = (int)Math.round(lastTotalBeat * 60.0 / bpm() * FaveEngine.SR);
+                    if (beatEnd > 0) loopEnd = Math.min(song.length, beatEnd);
+                }
+                int minBuf = AudioTrack.getMinBufferSize(FaveEngine.SR,
+                    AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                tr = new AudioTrack(AudioManager.STREAM_MUSIC, FaveEngine.SR,
+                    AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                    Math.max(minBuf, 8192), AudioTrack.MODE_STREAM);
+                track = tr;
+                tr.play();
+                setStatus(lastMissingCount > 0
+                    ? Strings.aliasMissing(lastMissingCount)
+                    : Strings.playingStatus(currentEngine.name));
+                short[] chunk = new short[4096];
+                int pos = (int)Math.round(startBeat * 60.0 / activeBpm * FaveEngine.SR);
+                if (pos >= loopEnd) pos = 0;
+                playSamplePos = pos;
+                while (playing) {
+                    if (seekRequested) {
+                        seekRequested = false;
+                        pos = Math.max(0, Math.min(loopEnd, seekSamplePos));
+                        playSamplePos = pos;
+                        try { tr.flush(); } catch (Exception ignored) {}
+                    }
+                    if (pos >= loopEnd) {
+                        if (loop) { pos = 0; playSamplePos = 0; continue; }
+                        break;
+                    }
+                    int n = Math.min(chunk.length, loopEnd - pos);
+                    for (int i = 0; i < n; i++)
+                        chunk[i] = (short)Math.round(Math.max(-1, Math.min(1, song[pos + i])) * 32767);
+                    tr.write(chunk, 0, n);
+                    pos += n;
+                    playSamplePos = pos;
+                }
+            } catch (RenderCancelled e) {
+                renderDialog.finish();
+                playing = false;
+                setStatus(Strings.renderCancelled);
+            } catch (Exception e) {
+                renderDialog.finish();
+                if (playing) setStatus(Strings.playFail(e.getMessage()));
+            } finally {
+                if (tr != null) {
+                    try { tr.stop(); } catch (Exception ignored) {}
+                    tr.release();
+                    if (track == tr) track = null;
+                }
+                playing = false;
+                runOnUiThread(new Runnable() { public void run() {
+                    playButton.setText(Strings.play);
+                    if (!scrubbing)
+                        playheadBeat = playSamplePos / (double)FaveEngine.SR * activeBpm / 60.0;
+                    updateTimeLabel();
+                    if (roll != null) roll.invalidate();
+                    if (bendLane != null) bendLane.invalidate();
+                } });
+            }
+        } }).start();
+    }
+    void stopPlay() {
+        playing = false;
+        AudioTrack tr = track;
+        if (tr != null) { try { tr.pause(); tr.flush(); } catch (Exception ignored) {} }
+        if (playButton != null) playButton.setText(Strings.play);
+    }
+    @Override protected void onDestroy() { stopPlay(); stopPreview(); super.onDestroy(); }
+}
