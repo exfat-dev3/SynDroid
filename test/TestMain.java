@@ -693,8 +693,8 @@ public class TestMain {
                 && Envelope.gainAt(sus, 20, 2000, true) > 0.8, "");
             double xfIn = Envelope.crossfadeInGain(0.3);
             double xfOut = Envelope.crossfadeOutGain(0.3);
-            check("crossfade-equal-power",
-                Math.abs(xfIn * xfIn + xfOut * xfOut - 1.0) < 1e-9, "");
+            check("crossfade-linear",
+                Math.abs(xfIn + xfOut - 1.0) < 1e-9 && xfIn == 0.3, "");
             // アタックを長くすると冒頭RMSが下がる
             double[] tone = new double[FaveEngine.SR / 2];
             for (int i = 0; i < tone.length; i++)
@@ -812,6 +812,43 @@ public class TestMain {
             System.out.printf("cv timing shifts=%+.2f,%+.2fms%n", cv1, cv2);
             check("cv-timing", Math.abs(cv1) < 1.0 && Math.abs(cv2) < 1.0,
                 "cv1=" + cv1 + " cv2=" + cv2);
+        }
+
+        // 4.11c) 連続音接続の二重化回帰: overlapはoffsetからの位置で、
+        // overlap点より前（前母音の頭部）は無音、窓内は線形クロスフェード。
+        // 定数信号2クリップで mix が1.0を超えないこと（旧方式は最大1.5）。
+        {
+            int sr = FaveEngine.SR;
+            double[] ones = new double[sr];
+            Arrays.fill(ones, 1.0);
+            Envelope.Clip a = new Envelope.Clip();
+            a.samples = ones; a.startSample = 0; a.beatSample = 0;
+            a.adjacentNext = true; a.nextOverlapMs = 30; a.nextPreMs = 290;
+            Envelope.Clip b = new Envelope.Clip();
+            b.samples = ones;
+            b.beatSample = sr;
+            b.startSample = sr - (int)(0.290 * sr);
+            b.overlapMs = 30; b.adjacentPrev = true; b.prevLenMs = 500;
+            double[] m = Envelope.mix(Arrays.asList(a, b), (int)(1.5 * sr), sr);
+            double maxBoundary = 0;
+            for (int i = (int)(0.70 * sr); i < sr; i++)
+                maxBoundary = Math.max(maxBoundary, Math.abs(m[i]));
+            // overlap点（0.74s）より前は前ノートのみ = 1.0
+            double beforeOvl = m[(int)(0.72 * sr)];
+            // 窓の中ほど（0.87s）も線形和で1.0
+            double midWin = m[(int)(0.87 * sr)];
+            System.out.printf("vcv no-double max=%.3f beforeOvl=%.3f mid=%.3f%n",
+                maxBoundary, beforeOvl, midWin);
+            check("vcv-no-double",
+                maxBoundary < 1.05 && Math.abs(beforeOvl - 1.0) < 0.01
+                && Math.abs(midWin - 1.0) < 0.02,
+                "max=" + maxBoundary + " before=" + beforeOvl + " mid=" + midWin);
+            // 入ってくる側だけなら overlap点より前は完全無音
+            double[] inOnly = Envelope.mix(Arrays.asList(b), (int)(1.5 * sr), sr);
+            check("vcv-head-silent",
+                Math.abs(inOnly[(int)(0.72 * sr)]) < 1e-9
+                && inOnly[(int)(0.99 * sr)] > 0.9,
+                "head=" + inOnly[(int)(0.72 * sr)]);
         }
 
         // 4.12) ツール判定（選択/ピッチペン/消しゴム/グループ移動/貼り付け）
@@ -1072,19 +1109,22 @@ public class TestMain {
         // リリースノートデータ
         {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
-            // v1.2 が先頭、v1.1-pre / v1.0 の項目も残る
+            // v1.2.1 が先頭、v1.2 / v1.1-pre / v1.0 の項目も残る
             check("release-notes-versions",
-                notes.size() == 3 && notes.get(0).version.equals("1.2")
-                && notes.get(1).version.equals("1.1-pre")
-                && notes.get(2).version.equals("1.0")
+                notes.size() == 4 && notes.get(0).version.equals("1.2.1")
+                && notes.get(1).version.equals("1.2")
+                && notes.get(2).version.equals("1.1-pre")
+                && notes.get(3).version.equals("1.0")
                 && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
                 && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty()
-                && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty(),
+                && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty()
+                && !notes.get(3).ja.isEmpty() && !notes.get(3).en.isEmpty(),
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("1.2")
-                && ReleaseNotes.VERSION_CODE == 16
+                && ReleaseNotes.VERSION_NAME.equals("1.2.1")
+                && ReleaseNotes.VERSION_CODE == 17
+                && ReleaseNotes.text(false).contains("v1.2.1")
                 && ReleaseNotes.text(false).contains("v1.2")
                 && ReleaseNotes.text(false).contains("v1.1-pre")
                 && ReleaseNotes.text(false).contains("v1.0")

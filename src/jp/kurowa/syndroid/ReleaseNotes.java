@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 16;
-    public static final String VERSION_NAME = "1.2";
+    public static final int VERSION_CODE = 17;
+    public static final String VERSION_NAME = "1.2.1";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("1.2.1",
+            "・連続音（VCV）で前の母音が二重に聞こえる不具合を修正: クロスフェードをUTAU標準のオーバーラップ点〜先行発声点にし、それより前の前母音部は鳴らさないようにした（単独音の接続も同様に自然化）",
+            "• Fixed doubled previous vowel with VCV voicebanks: the crossfade now runs from the overlap point to the preutterance point (UTAU standard) and the previous-vowel head before it is silent"));
         list.add(new Entry("1.2",
             "・ピアノロールのピンチズーム対応: 2本指で横に広げると時間軸、縦に広げると音程軸を拡大縮小（ピンチ中心は固定）。ベンドレーン上でも横ズーム可能\n"
             + "・アプリアイコンをスタート画面のロゴ（白い音符＋ピンクの波形）に変更\n"

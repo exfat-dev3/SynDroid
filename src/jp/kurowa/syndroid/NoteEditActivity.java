@@ -3482,7 +3482,7 @@ public class NoteEditActivity extends Activity {
                 frq = builtinFrq.get(n.lyric);
                 if (frq == null) { frq = FaveEngine.analyzeYin(seg); builtinFrq.put(n.lyric, frq); }
                 fixedMs = 60;
-                preMs = 30; overlapMs = 30;  // 内蔵ボイスも接続を滑らかに
+                preMs = 60; overlapMs = 0;  // 内蔵ボイス: 子音60msが拍の手前に来る
             }
             final double freq = 440.0 * Math.pow(2, (n.midi - 69) / 12.0);
             Params p = currentEngine.params.withFlags(n.flags);
@@ -3512,6 +3512,8 @@ public class NoteEditActivity extends Activity {
             if (clip.adjacentPrev) {
                 prevClip.adjacentNext = true;
                 prevClip.nextOverlapMs = overlapMs;
+                prevClip.nextPreMs = preMs;
+                clip.prevLenMs = prevNote.len * spb * 1000;
             }
             clips.add(clip);
             prevVowel = Voicebank.vowelOf(n.lyric);
