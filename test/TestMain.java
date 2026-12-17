@@ -1072,23 +1072,55 @@ public class TestMain {
         // リリースノートデータ
         {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
-            // v1.1-pre が先頭、v1.0 の項目も残る
+            // v1.2 が先頭、v1.1-pre / v1.0 の項目も残る
             check("release-notes-versions",
-                notes.size() == 2 && notes.get(0).version.equals("1.1-pre")
-                && notes.get(1).version.equals("1.0")
+                notes.size() == 3 && notes.get(0).version.equals("1.2")
+                && notes.get(1).version.equals("1.1-pre")
+                && notes.get(2).version.equals("1.0")
                 && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
-                && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty(),
+                && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty()
+                && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty(),
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("1.1-pre")
-                && ReleaseNotes.VERSION_CODE == 15
+                && ReleaseNotes.VERSION_NAME.equals("1.2")
+                && ReleaseNotes.VERSION_CODE == 16
+                && ReleaseNotes.text(false).contains("v1.2")
                 && ReleaseNotes.text(false).contains("v1.1-pre")
                 && ReleaseNotes.text(false).contains("v1.0")
-                && ReleaseNotes.text(true).contains("v1.1-pre"), "");
+                && ReleaseNotes.text(true).contains("v1.2"), "");
             check("experimental-flag",
                 Experimental.ALL.length >= 1
                 && Experimental.FLAG_RANDOM_NOTES.equals(Experimental.ALL[0]), "");
+        }
+
+        // ピンチズーム計算（中心固定・上下限クランプ）
+        {
+            check("zoom-clamp",
+                ZoomMath.clampZoom(1) == 1
+                && ZoomMath.clampZoom(100) == ZoomMath.MAX_ZOOM
+                && ZoomMath.clampZoom(0.01) == ZoomMath.MIN_ZOOM
+                && ZoomMath.clampZoom(0) == 1
+                && ZoomMath.clampZoom(Double.NaN) == 1, "");
+            check("zoom-axis-factor",
+                ZoomMath.axisFactor(100, 200, 24) == 2
+                && ZoomMath.axisFactor(200, 100, 24) == 0.5
+                && ZoomMath.axisFactor(10, 200, 24) == 1
+                && ZoomMath.axisFactor(100, 5, 24) == 1, "");
+            // 中心固定: ズーム前後で中心下の拍が同じ画面位置にある
+            double off = ZoomMath.zoomedBeatOffset(4, 300, 50, 100);
+            check("zoom-beat-focus-fixed",
+                Math.abs((4 + 300 / 50.0) - (off + 300 / 100.0)) < 1e-9
+                && off == 7, "off=" + off);
+            check("zoom-beat-offset-nonnegative",
+                ZoomMath.zoomedBeatOffset(0, 100, 50, 25) == 0, "");
+            double top = ZoomMath.zoomedTopMidi(72, 200, 20, 40, 36, 112);
+            check("zoom-midi-focus-fixed",
+                Math.abs((72 - 200 / 20.0) - (top - 200 / 40.0)) < 1e-9
+                && top == 67, "top=" + top);
+            check("zoom-midi-clamp",
+                ZoomMath.zoomedTopMidi(112, 0, 20, 5, 36, 112) == 112
+                && ZoomMath.zoomedTopMidi(36, 400, 20, 80, 36, 112) == 36, "");
         }
 
         // 移調の範囲チェック（クランプせず中止する判定）

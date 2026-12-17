@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 15;
-    public static final String VERSION_NAME = "1.1-pre";
+    public static final int VERSION_CODE = 16;
+    public static final String VERSION_NAME = "1.2";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,22 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("1.2",
+            "・ピアノロールのピンチズーム対応: 2本指で横に広げると時間軸、縦に広げると音程軸を拡大縮小（ピンチ中心は固定）。ベンドレーン上でも横ズーム可能\n"
+            + "・アプリアイコンをスタート画面のロゴ（白い音符＋ピンクの波形）に変更\n"
+            + "・自動保存と復元: 編集中に自動保存し、スタート画面から「前回の編集を復元」できる\n"
+            + "・移調: 編集メニューから±半音で全ノート／選択範囲を移調（音域外は中止）\n"
+            + "・スナップ設定: 配置／移動／リサイズのグリッドを 1/4・1/8・1/16・なし から選択\n"
+            + "・曲情報表示: ノート数・小節数・秒数をエディター下部に表示",
+            "• Pinch zoom in the piano roll: spread two fingers horizontally "
+            + "for time, vertically for pitch (focus stays fixed). "
+            + "Horizontal zoom also works on the bend lane\n"
+            + "• New app icon matching the start-screen logo (white note + pink wave)\n"
+            + "• Autosave & restore: edits are saved automatically and can be "
+            + "restored from the start screen\n"
+            + "• Transpose all notes or the selection by semitones (Edit menu)\n"
+            + "• Snap setting: 1/4, 1/8, 1/16 or off for placing/moving/resizing\n"
+            + "• Song info: note count, bars and seconds shown in the editor"));
         list.add(new Entry("1.1-pre",
             "・アプリアイコンをスタート画面のロゴ（白い音符＋ピンクの波形）に変更\n"
             + "・自動保存と復元: 編集中に自動保存し、スタート画面から「前回の編集を復元」できる\n"

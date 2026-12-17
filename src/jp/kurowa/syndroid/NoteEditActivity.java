@@ -250,8 +250,9 @@ public class NoteEditActivity extends Activity {
     void followPlayhead() {
         if (roll == null) return;
         if (System.currentTimeMillis() - manualScrollAt < 3000) return;
-        if (playheadBeat >= roll.beatOffset + RollView.BEATS || playheadBeat < roll.beatOffset) {
-            roll.beatOffset = Math.floor(playheadBeat / RollView.BEATS) * RollView.BEATS;
+        double vb = roll.visibleBeats();
+        if (playheadBeat >= roll.beatOffset + vb || playheadBeat < roll.beatOffset) {
+            roll.beatOffset = Math.floor(playheadBeat / vb) * vb;
         }
     }
     /** ヘッドを指定拍へ移動。再生中ならその位置から再生し直す。 */
@@ -1998,7 +1999,10 @@ public class NoteEditActivity extends Activity {
     // ---------- ピアノロール（ルーラー＋再生ヘッド付き） ----------
     class RollView extends View {
         double beatOffset = 0, topMidi = 72;   // 連続オフセット（拍 / MIDI）
-        static final int ROWS = 20, BEATS = 12;
+        static final int ROWS = 20, BEATS = 12;   // ズーム1倍時の表示範囲
+        double zoomX = 1, zoomY = 1;   // ピンチズーム倍率（ZoomMathでクランプ）
+        boolean pinching = false, pinchConsumed = false;
+        float pinchSpanX, pinchSpanY;
         static final int MODE_NONE = 0, MODE_RULER = 1, MODE_KEYS = 2, MODE_RESIZE = 3,
             MODE_MOVE = 4, MODE_RECT = 5, MODE_GROUP = 6, MODE_PEN = 7, MODE_ERASER = 8;
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -2018,8 +2022,42 @@ public class NoteEditActivity extends Activity {
         RollView(Context c) { super(c); }
         float kbW() { return dp(52); }
         float rulerH() { return dp(40); }
-        float cellW() { return (getWidth() - kbW()) / BEATS; }
-        float cellH() { return (getHeight() - rulerH()) / ROWS; }
+        float cellW() { return (getWidth() - kbW()) / BEATS * (float)zoomX; }
+        float cellH() { return (getHeight() - rulerH()) / ROWS * (float)zoomY; }
+        double visibleBeats() { return BEATS / zoomX; }
+        double visibleRows() { return ROWS / zoomY; }
+        /** ピンチ中心を固定してズーム（中心下の拍・音程が画面上で動かない） */
+        void applyPinch(float focusX, float focusY, double factorX, double factorY) {
+            float oldCW = cellW(), oldCH = cellH();
+            zoomX = ZoomMath.clampZoom(zoomX * factorX);
+            zoomY = ZoomMath.clampZoom(zoomY * factorY);
+            beatOffset = ZoomMath.zoomedBeatOffset(beatOffset,
+                focusX - kbW(), oldCW, cellW());
+            topMidi = ZoomMath.zoomedTopMidi(topMidi,
+                focusY - rulerH(), oldCH, cellH(), 36, 112);
+            manualScrollAt = System.currentTimeMillis();
+            invalidate();
+            if (bendLane != null) bendLane.invalidate();
+        }
+        /** 2本目が触れたら進行中の1本指操作を安全に中断する */
+        void cancelForPinch() {
+            if (mode == MODE_MOVE && moveNote != null && dragged) {
+                moveNote.beat = moveFromBeat; moveNote.midi = moveFromMidi;
+            }
+            if (mode == MODE_GROUP) {
+                for (Map.Entry<Note, double[]> e : groupOrig.entrySet()) {
+                    e.getKey().beat = e.getValue()[0];
+                    e.getKey().midi = (int) e.getValue()[1];
+                }
+                groupOrig.clear();
+            }
+            if (mode == MODE_RESIZE && resizeNote != null && dragged)
+                resizeNote.len = startLen;
+            mode = MODE_NONE; moveNote = null; resizeNote = null;
+            dragged = false; penPushed = false; eraserPushed = false;
+            invalidate();
+            if (bendLane != null) bendLane.invalidate();
+        }
         float xForBeat(double beat) { return kbW() + (float)(beat - beatOffset) * cellW(); }
         float yForMidi(int midi) {
             return rulerH() + (float)UiMath.midiRowTop(topMidi, midi, cellH());
@@ -2034,7 +2072,7 @@ public class NoteEditActivity extends Activity {
             cv.drawRect(0, 0, getWidth(), getHeight(), paint);
             int mTop = (int)Math.ceil(topMidi);
             // ロール本体の行
-            for (int m = mTop; m > topMidi - ROWS - 1; m--) {
+            for (int m = mTop; m > topMidi - visibleRows() - 1; m--) {
                 float y = yForMidi(m);
                 if (y + ch < rh || y > getHeight()) continue;
                 paint.setColor(UiMath.isBlackKey(m) ? 0xFFE8E8E8 : 0xFFFFFFFF);
@@ -2045,14 +2083,14 @@ public class NoteEditActivity extends Activity {
             if (snapGrid > 0 && snapGrid < 1) {
                 paint.setColor(0xFFF0F0F0); paint.setStrokeWidth(1);
                 double gStart = Math.floor(beatOffset / snapGrid) * snapGrid;
-                for (double g = gStart; g <= beatOffset + BEATS; g += snapGrid) {
+                for (double g = gStart; g <= beatOffset + visibleBeats(); g += snapGrid) {
                     if (Math.abs(g - Math.round(g)) < 1e-9) continue;  // 拍線と重複
                     float x = xForBeat(g);
                     if (x < kb || x > getWidth()) continue;
                     cv.drawLine(x, rh, x, getHeight(), paint);
                 }
             }
-            for (int b = bStart; b <= beatOffset + BEATS; b++) {
+            for (int b = bStart; b <= beatOffset + visibleBeats(); b++) {
                 float x = xForBeat(b);
                 if (x < kb || x > getWidth()) continue;
                 boolean bar = ((b % beatsPerBar) + beatsPerBar) % beatsPerBar == 0;
@@ -2062,7 +2100,7 @@ public class NoteEditActivity extends Activity {
             }
             // 横グリッド
             paint.setColor(0xFFCCCCCC); paint.setStrokeWidth(1);
-            for (int m = mTop; m > topMidi - ROWS - 1; m--) {
+            for (int m = mTop; m > topMidi - visibleRows() - 1; m--) {
                 float y = yForMidi(m) + ch;
                 if (y < rh || y > getHeight()) continue;
                 cv.drawLine(kb, y, getWidth(), y, paint);
@@ -2077,7 +2115,7 @@ public class NoteEditActivity extends Activity {
                     : n == selected ? 0xFFFF8A3D : 0xFF4A90D9);
                 RectF rect = new RectF(x + 1, y + 1, x + w - 1, y + ch - 1);
                 cv.drawRoundRect(rect, 6, 6, paint);
-                paint.setColor(0xFFFFFFFF); paint.setTextSize(ch * 0.7f);
+                paint.setColor(0xFFFFFFFF); paint.setTextSize(Math.min(dp(16), ch * 0.7f));
                 cv.drawText(n.lyric, x + 6, y + ch * 0.78f, paint);
                 // ハンドル（右端グリップ）
                 float hx = x + w - dp(8);
@@ -2157,7 +2195,7 @@ public class NoteEditActivity extends Activity {
             // ピアノ鍵盤（左列）
             paint.setColor(0xFFFFFFFF);
             cv.drawRect(0, rh, kb, getHeight(), paint);
-            for (int m = mTop; m > topMidi - ROWS - 1; m--) {
+            for (int m = mTop; m > topMidi - visibleRows() - 1; m--) {
                 float y = yForMidi(m);
                 if (y + ch < rh || y > getHeight()) continue;
                 if (UiMath.isBlackKey(m)) {
@@ -2185,7 +2223,7 @@ public class NoteEditActivity extends Activity {
             paint.setColor(0xFFE1BEE7);
             cv.drawRect(0, 0, kb, rh, paint);
             paint.setTextSize(dp(12));
-            for (int b = bStart; b <= beatOffset + BEATS; b++) {
+            for (int b = bStart; b <= beatOffset + visibleBeats(); b++) {
                 float x = xForBeat(b);
                 if (x < kb || x > getWidth()) continue;
                 boolean bar = ((b % beatsPerBar) + beatsPerBar) % beatsPerBar == 0;
@@ -2282,7 +2320,40 @@ public class NoteEditActivity extends Activity {
         @Override public boolean onTouchEvent(MotionEvent ev) {
             float rh = rulerH(), kb = kbW();
             float x = ev.getX(), y = ev.getY();
-            switch (ev.getAction()) {
+            int act = ev.getActionMasked();
+            // ---- 2本指ピンチズーム ----
+            if (act == MotionEvent.ACTION_POINTER_DOWN && ev.getPointerCount() >= 2) {
+                cancelForPinch();
+                pinching = true; pinchConsumed = true;
+                pinchSpanX = Math.abs(ev.getX(0) - ev.getX(1));
+                pinchSpanY = Math.abs(ev.getY(0) - ev.getY(1));
+                return true;
+            }
+            if (pinching) {
+                if (act == MotionEvent.ACTION_MOVE && ev.getPointerCount() >= 2) {
+                    float spanX = Math.abs(ev.getX(0) - ev.getX(1));
+                    float spanY = Math.abs(ev.getY(0) - ev.getY(1));
+                    float fx = (ev.getX(0) + ev.getX(1)) / 2f;
+                    float fy = (ev.getY(0) + ev.getY(1)) / 2f;
+                    double factorX = ZoomMath.axisFactor(pinchSpanX, spanX, dp(24));
+                    double factorY = ZoomMath.axisFactor(pinchSpanY, spanY, dp(24));
+                    // 中心が鍵盤/ルーラー上でもロール内として扱う
+                    applyPinch(Math.max(kb, fx), Math.max(rh, fy), factorX, factorY);
+                    pinchSpanX = spanX; pinchSpanY = spanY;
+                } else if (act == MotionEvent.ACTION_POINTER_UP
+                        || act == MotionEvent.ACTION_UP
+                        || act == MotionEvent.ACTION_CANCEL) {
+                    pinching = false;   // 残った指のUPまで pinchConsumed で無効化
+                }
+                return true;
+            }
+            if (pinchConsumed) {
+                if (act == MotionEvent.ACTION_UP
+                        || act == MotionEvent.ACTION_CANCEL)
+                    pinchConsumed = false;
+                return true;
+            }
+            switch (act) {
                 case MotionEvent.ACTION_DOWN:
                     downX = x; downY = y; downAt = System.currentTimeMillis();
                     dragged = false;
@@ -2392,7 +2463,7 @@ public class NoteEditActivity extends Activity {
                     } else if (mode == MODE_KEYS) {
                         if (Math.abs(y - downY) > dp(6)) dragged = true;
                         if (dragged) {
-                            topMidi = UiMath.rangeTop(startTop, y - downY, cellH(), 48, 96);
+                            topMidi = UiMath.rangeTop(startTop, y - downY, cellH(), 36, 112);
                             invalidate();
                         }
                     } else if (mode == MODE_MOVE && moveNote != null) {
@@ -2589,6 +2660,10 @@ public class NoteEditActivity extends Activity {
         BendLaneView(Context c) { super(c); }
         float xForBeat(double beat) { return roll.kbW() + (float)(beat - roll.beatOffset) * roll.cellW(); }
         boolean strokePushed = false;
+        boolean pinching = false, pinchConsumed = false;
+        float pinchSpanX;
+        Note strokeTarget;
+        java.util.List<PitchCurve.BendPoint> strokeBackup;
         float yForCents(double cents) {
             return getHeight() / 2f - (float)(cents / rangeCents) * (getHeight() / 2f - dp(4));
         }
@@ -2596,7 +2671,7 @@ public class NoteEditActivity extends Activity {
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(0xFFFAFAFA);
             cv.drawRect(0, 0, getWidth(), getHeight(), paint);
-            for (int b = (int)Math.floor(roll.beatOffset); b <= roll.beatOffset + RollView.BEATS; b++) {
+            for (int b = (int)Math.floor(roll.beatOffset); b <= roll.beatOffset + roll.visibleBeats(); b++) {
                 float x = xForBeat(b);
                 if (x < roll.kbW() || x > getWidth()) continue;
                 boolean bar = ((b % beatsPerBar) + beatsPerBar) % beatsPerBar == 0;
@@ -2662,13 +2737,49 @@ public class NoteEditActivity extends Activity {
             }
         }
         @Override public boolean onTouchEvent(MotionEvent ev) {
-            if (ev.getAction() == MotionEvent.ACTION_UP
-                    || ev.getAction() == MotionEvent.ACTION_CANCEL) {
-                strokePushed = false;
+            int act = ev.getActionMasked();
+            // ---- 2本指ピンチで横ズーム（描きかけのベンドは戻す） ----
+            if (act == MotionEvent.ACTION_POINTER_DOWN && ev.getPointerCount() >= 2) {
+                if (strokeTarget != null && strokeBackup != null) {
+                    strokeTarget.bend.clear();
+                    strokeTarget.bend.addAll(strokeBackup);
+                }
+                strokePushed = false; strokeTarget = null; strokeBackup = null;
+                pinching = true; pinchConsumed = true;
+                pinchSpanX = Math.abs(ev.getX(0) - ev.getX(1));
+                invalidate(); roll.invalidate();
                 return true;
             }
-            if (ev.getAction() != MotionEvent.ACTION_DOWN
-                    && ev.getAction() != MotionEvent.ACTION_MOVE) return true;
+            if (pinching) {
+                if (act == MotionEvent.ACTION_MOVE && ev.getPointerCount() >= 2) {
+                    float spanX = Math.abs(ev.getX(0) - ev.getX(1));
+                    float fx = (ev.getX(0) + ev.getX(1)) / 2f;
+                    double factorX = ZoomMath.axisFactor(pinchSpanX, spanX, dp(24));
+                    roll.applyPinch(Math.max(roll.kbW(), fx),
+                        roll.rulerH() + roll.getHeight() / 2f, factorX, 1.0);
+                    pinchSpanX = spanX;
+                } else if (act == MotionEvent.ACTION_POINTER_UP
+                        || act == MotionEvent.ACTION_UP
+                        || act == MotionEvent.ACTION_CANCEL) {
+                    pinching = false;
+                }
+                return true;
+            }
+            if (pinchConsumed) {
+                if (act == MotionEvent.ACTION_UP
+                        || act == MotionEvent.ACTION_CANCEL)
+                    pinchConsumed = false;
+                return true;
+            }
+            if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                strokePushed = false; strokeTarget = null; strokeBackup = null;
+                return true;
+            }
+            if (act != MotionEvent.ACTION_DOWN
+                    && act != MotionEvent.ACTION_MOVE) return true;
+            if (act == MotionEvent.ACTION_DOWN) {
+                strokeTarget = null; strokeBackup = null;
+            }
             double beat = roll.beatOffset + (ev.getX() - roll.kbW()) / roll.cellW();
             Note target = selected;
             if (target == null || beat < target.beat || beat > target.beat + target.len) {
@@ -2678,6 +2789,10 @@ public class NoteEditActivity extends Activity {
             }
             if (target == null) { setStatus(Strings.placeFirst); return true; }
             if (!strokePushed) { pushHistory(); strokePushed = true; }  // 1ストローク=1回分
+            if (strokeTarget == null) {
+                strokeTarget = target;
+                strokeBackup = new ArrayList<PitchCurve.BendPoint>(target.bend);
+            }
             double ratio = Math.max(0, Math.min(1, (beat - target.beat) / target.len));
             double cents = (getHeight() / 2f - ev.getY()) / (getHeight() / 2f - dp(4)) * rangeCents;
             cents = Math.max(-rangeCents, Math.min(rangeCents, cents));
