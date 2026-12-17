@@ -24,6 +24,7 @@ public class StartPageActivity extends Activity {
     Spinner settingsSingerSpinner;
     List<Singers.Singer> settingsSingers;
     LinearLayout recentContainer;
+    LinearLayout autosaveContainer;
 
     boolean devMode() {
         return getSharedPreferences("syndroid", MODE_PRIVATE)
@@ -140,6 +141,12 @@ public class StartPageActivity extends Activity {
         openLp.topMargin = dp(12);
         body.addView(openProject, openLp);
 
+        // 前回の編集を復元（自動保存があるときだけ表示）
+        autosaveContainer = new LinearLayout(this);
+        autosaveContainer.setOrientation(LinearLayout.VERTICAL);
+        body.addView(autosaveContainer);
+        refreshAutosave();
+
         // 最近使ったプロジェクト
         TextView recentTitle = new TextView(this);
         recentTitle.setText(Strings.recentProjects);
@@ -210,6 +217,75 @@ public class StartPageActivity extends Activity {
         root.addView(bodyScroll);
         setContentView(root);
         AppUi.maybeShowReleaseNotes(this);
+    }
+
+    /** 自動保存があれば「前回の編集を復元」カードを表示する */
+    void refreshAutosave() {
+        if (autosaveContainer == null) return;
+        autosaveContainer.removeAllViews();
+        final AutoSave.Data data = AppUi.readAutosave(this);
+        if (!AutoSave.worthRestoring(data)) return;
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(10), dp(14), dp(10));
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(0xFFFFF3E0);
+        cardBg.setCornerRadius(dp(10));
+        cardBg.setStroke(dp(1), 0xFFFFB74D);
+        card.setBackground(cardBg);
+        TextView title = new TextView(this);
+        title.setText(Strings.restoreAutosave);
+        title.setTextSize(16);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(0xFFE65100);
+        card.addView(title);
+        TextView meta = new TextView(this);
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
+            "yyyy/MM/dd HH:mm", Locale.getDefault());
+        String singer = data.project.singerName == null
+            || data.project.singerName.isEmpty()
+            ? Strings.builtinSinger : data.project.singerName;
+        meta.setText(data.project.name + " · " + singer + " · "
+            + data.project.notes.size() + (Strings.en ? " note(s)" : "ノート")
+            + (data.savedAt > 0
+                ? " · " + fmt.format(new java.util.Date(data.savedAt)) : ""));
+        meta.setTextSize(12);
+        meta.setTextColor(0xFF666666);
+        card.addView(meta);
+        card.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                Intent intent = new Intent(StartPageActivity.this,
+                    NoteEditActivity.class);
+                intent.putExtra("sdpFile",
+                    AppUi.autosaveFile(StartPageActivity.this)
+                        .getAbsolutePath());
+                intent.putExtra("autosaveRestore", true);
+                launchEditor(intent);
+            }
+        });
+        card.setOnLongClickListener(new View.OnLongClickListener() {
+            public boolean onLongClick(View v) {
+                AlertDialog d = new AlertDialog.Builder(StartPageActivity.this)
+                    .setTitle(Strings.restoreAutosave)
+                    .setMessage(Strings.discardAutosave + "?")
+                    .setPositiveButton(Strings.delete,
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dlg, int w) {
+                                AppUi.clearAutosave(StartPageActivity.this);
+                                refreshAutosave();
+                            }
+                        })
+                    .setNegativeButton(Strings.cancel, null)
+                    .create();
+                showAnimated(d);
+                return true;
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        autosaveContainer.addView(card, lp);
     }
 
     /** 最近使ったプロジェクト一覧を描き直す */
@@ -485,6 +561,7 @@ public class StartPageActivity extends Activity {
         String name = getSharedPreferences("syndroid", MODE_PRIVATE)
             .getString("engineName", "LiSyn (Fave)");
         engineLabel.setText(Strings.currentEngine + name);
+        refreshAutosave();
         refreshRecent();
         updateVersionLabel();
     }

@@ -6,6 +6,7 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.view.View;
 import android.widget.*;
+import java.io.*;
 import java.util.List;
 
 /**
@@ -94,6 +95,46 @@ public class AppUi {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION
                 | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         } catch (Exception ignored) {}
+    }
+
+    // ---------- 自動保存 ----------
+    public static File autosaveFile(Context c) {
+        return new File(c.getFilesDir(), "autosave.sdp");
+    }
+    /** 自動保存を書き出す（tmp経由で置き換え、書き込み途中の破損を避ける） */
+    public static void writeAutosave(Context c, byte[] bytes) {
+        try {
+            File tmp = new File(c.getFilesDir(), "autosave.sdp.tmp");
+            FileOutputStream out = new FileOutputStream(tmp);
+            out.write(bytes); out.close();
+            if (!tmp.renameTo(autosaveFile(c))) {
+                FileOutputStream out2 = new FileOutputStream(autosaveFile(c));
+                out2.write(bytes); out2.close();
+                tmp.delete();
+            }
+        } catch (Exception ignored) {
+            // 自動保存の失敗で編集を止めない
+        }
+    }
+    /** 自動保存を読む。無い/壊れている場合は null（壊れていたら消す）。 */
+    public static AutoSave.Data readAutosave(Context c) {
+        File f = autosaveFile(c);
+        if (!f.exists()) return null;
+        try {
+            FileInputStream in = new FileInputStream(f);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[65536]; int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            return AutoSave.decode(bos.toByteArray());
+        } catch (Exception e) {
+            f.delete();
+            return null;
+        }
+    }
+    public static void clearAutosave(Context c) {
+        autosaveFile(c).delete();
+        new File(c.getFilesDir(), "autosave.sdp.tmp").delete();
     }
 
     // ---------- 試験運用機能（開発者モードONのときだけ） ----------

@@ -88,6 +88,21 @@ public class ToolMath {
         return true;
     }
 
+    /**
+     * 移調が可能か。全ノートが [minMidi, maxMidi] に収まる場合のみ true
+     * （クランプはしない。1つでも外れたら全体を中止する）。
+     * midis は対象ノートのMIDI一覧、semis は半音数（負可）。
+     */
+    public static boolean canTranspose(List<Integer> midis, int semis,
+            int minMidi, int maxMidi) {
+        if (midis.isEmpty() || semis == 0) return false;
+        for (int m : midis) {
+            int nm = m + semis;
+            if (nm < minMidi || nm > maxMidi) return false;
+        }
+        return true;
+    }
+
     /** 貼り付け位置（開始拍を baseBeat に合わせる）で重ならないか */
     public static boolean pasteValid(List<double[]> existing,
             List<double[]> clip, double baseBeat) {

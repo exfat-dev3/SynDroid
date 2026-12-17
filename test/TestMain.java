@@ -1072,20 +1072,103 @@ public class TestMain {
         // リリースノートデータ
         {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
-            // 公開初版として v1.0 の1項目のみ
+            // v1.1-pre が先頭、v1.0 の項目も残る
             check("release-notes-versions",
-                notes.size() == 1 && notes.get(0).version.equals("1.0")
-                && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty(),
+                notes.size() == 2 && notes.get(0).version.equals("1.1-pre")
+                && notes.get(1).version.equals("1.0")
+                && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
+                && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty(),
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("1.0")
+                && ReleaseNotes.VERSION_NAME.equals("1.1-pre")
+                && ReleaseNotes.VERSION_CODE == 15
+                && ReleaseNotes.text(false).contains("v1.1-pre")
                 && ReleaseNotes.text(false).contains("v1.0")
-                && ReleaseNotes.text(true).contains("v1.0")
-                && !ReleaseNotes.text(false).contains("v2.0"), "");
+                && ReleaseNotes.text(true).contains("v1.1-pre"), "");
             check("experimental-flag",
                 Experimental.ALL.length >= 1
                 && Experimental.FLAG_RANDOM_NOTES.equals(Experimental.ALL[0]), "");
+        }
+
+        // 移調の範囲チェック（クランプせず中止する判定）
+        {
+            List<Integer> midis = Arrays.asList(60, 64, 67);
+            check("transpose-ok",
+                ToolMath.canTranspose(midis, 12, 24, 108)
+                && ToolMath.canTranspose(midis, -24, 24, 108),
+                "");
+            check("transpose-out-of-range",
+                !ToolMath.canTranspose(Arrays.asList(60, 108), 1, 24, 108)
+                && !ToolMath.canTranspose(Arrays.asList(24, 60), -1, 24, 108)
+                && !ToolMath.canTranspose(midis, 0, 24, 108)
+                && !ToolMath.canTranspose(new ArrayList<Integer>(), 5, 24, 108),
+                "");
+            check("transpose-boundary",
+                ToolMath.canTranspose(Arrays.asList(96), 12, 24, 108)
+                && ToolMath.canTranspose(Arrays.asList(36), -12, 24, 108), "");
+        }
+
+        // スナップ計算（1/4=1拍, 1/8=0.5, 1/16=0.25, なし=0）
+        {
+            check("snap-beat",
+                UiMath.snapBeat(2.7, 1) == 2
+                && UiMath.snapBeat(2.7, 0.5) == 2.5
+                && UiMath.snapBeat(2.7, 0.25) == 2.5
+                && UiMath.snapBeat(2.74, 0.25) == 2.5
+                && UiMath.snapBeat(2.75, 0.25) == 2.75
+                && UiMath.snapBeat(-1, 0.25) == 0, "");
+            check("snap-beat-free",
+                Math.abs(UiMath.snapBeat(2.734, 0) - 2.73) < 1e-9
+                && UiMath.snapBeat(-0.5, 0) == 0, "");
+            check("snap-length-grid",
+                UiMath.resizedLength(1, 60, 100, 0.5, 0.25) == 1.5
+                && UiMath.resizedLength(1, 30, 100, 1, 0.25) == 1
+                && Math.abs(UiMath.resizedLength(1, 33, 100, 0, 0.25) - 1.33) < 1e-9
+                && UiMath.resizedLength(1, -500, 100, 0, 0.25) == 0.25, "");
+            check("snap-moved-beat",
+                UiMath.movedBeat(2, 60, 100, 0.5) == 2.5
+                && Math.abs(UiMath.movedBeat(2, 33, 100, 0) - 2.33) < 1e-9
+                && UiMath.normalizeSnap(0.5) == 0.5
+                && UiMath.normalizeSnap(0) == 0
+                && UiMath.normalizeSnap(0.3) == 0.25, "");
+        }
+
+        // 自動保存データの往復
+        {
+            Sdp.ProjectData autoProj = new Sdp.ProjectData();
+            autoProj.name = "自動保存テスト";
+            autoProj.bpm = 140;
+            autoProj.beatsPerBar = 3;
+            autoProj.singerId = "singer-x";
+            autoProj.singerName = "テスト音源";
+            Sdp.NoteData nd = new Sdp.NoteData();
+            nd.beat = 1.5; nd.len = 0.5; nd.midi = 67; nd.lyric = "か";
+            autoProj.notes.add(nd);
+            long savedAt = 1766000000000L;
+            byte[] bytes = AutoSave.encode(autoProj, savedAt);
+            AutoSave.Data autoBack = AutoSave.decode(bytes);
+            check("autosave-roundtrip",
+                autoBack.savedAt == savedAt
+                && autoBack.project.name.equals("自動保存テスト")
+                && autoBack.project.bpm == 140
+                && autoBack.project.beatsPerBar == 3
+                && autoBack.project.notes.size() == 1
+                && autoBack.project.notes.get(0).midi == 67
+                && autoBack.project.notes.get(0).lyric.equals("か"),
+                "savedAt=" + autoBack.savedAt);
+            // .sdp としてもそのまま読める
+            check("autosave-is-sdp",
+                Sdp.parse(bytes).notes.size() == 1, "");
+            check("autosave-worth-restoring",
+                AutoSave.worthRestoring(autoBack)
+                && !AutoSave.worthRestoring(
+                    AutoSave.decode(AutoSave.encode(new Sdp.ProjectData(), 1)))
+                && !AutoSave.worthRestoring(null), "");
+            boolean threw = false;
+            try { AutoSave.decode(new byte[]{1, 2, 3}); }
+            catch (Exception e) { threw = true; }
+            check("autosave-broken", threw, "");
         }
 
         // 5) 実音源ZIP（引数で渡されたら）: 解析のみ読み込み→複数ノート合成

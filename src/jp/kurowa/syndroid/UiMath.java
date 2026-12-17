@@ -2,10 +2,24 @@ package jp.kurowa.syndroid;
 
 /** スクロール/リサイズ計算（Android依存なし、テスト対象） */
 public class UiMath {
-    /** ノート長をグリッドにスナップ（最小長あり） */
+    /** ノート長をグリッドにスナップ（最小長あり）。grid<=0 はスナップなし。 */
     public static double snapLength(double len, double grid, double min) {
+        if (grid <= 0) return Math.max(min, len);
         double snapped = Math.round(len / grid) * grid;
         return Math.max(min, snapped);
+    }
+    /**
+     * 配置位置（拍）をグリッド単位で切り捨てスナップ。
+     * grid<=0（スナップなし）は 0.01拍単位に丸めるだけ。結果は0以上。
+     */
+    public static double snapBeat(double beat, double grid) {
+        if (grid <= 0) return Math.max(0, Math.round(beat * 100) / 100.0);
+        return Math.max(0, Math.floor(beat / grid + 1e-9) * grid);
+    }
+    /** スナップ設定値（拍）: 1/4=1, 1/8=0.5, 1/16=0.25, なし=0。不正値は1/16。 */
+    public static double normalizeSnap(double grid) {
+        if (grid == 0 || grid == 0.25 || grid == 0.5 || grid == 1) return grid;
+        return 0.25;
     }
     /** ドラッグ量から新しいノート長（拍） */
     public static double resizedLength(double startLen, double dxPx, double cellW,
@@ -23,7 +37,9 @@ public class UiMath {
     }
     /** ノート移動ドラッグ後の開始拍（グリッドスナップ、0以上） */
     public static double movedBeat(double startBeat, double dxPx, double cellW, double grid) {
-        return Math.max(0, Math.round((startBeat + dxPx / cellW) / grid) * grid);
+        double raw = startBeat + dxPx / cellW;
+        if (grid <= 0) return Math.max(0, Math.round(raw * 100) / 100.0);
+        return Math.max(0, Math.round(raw / grid) * grid);
     }
     /** ノート移動ドラッグ後のMIDI（半音単位、範囲クランプ） */
     public static int movedMidi(int startMidi, double dyPx, double cellH, int min, int max) {

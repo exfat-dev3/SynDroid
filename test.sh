@@ -10,7 +10,7 @@ JAVAC="${JAVA_HOME:+$JAVA_HOME/bin/}javac"
 JAVA="${JAVA_HOME:+$JAVA_HOME/bin/}java"
 PURE="Params FaveEngine TsuruEngine Voicebank Sde Sdp PitchCurve UiMath \
 History NoteLayout SjisZip Lyrics Envelope ToolMath Ust OtoEstimator \
-RecentProjects ReleaseNotes Experimental RandomNotes"
+RecentProjects ReleaseNotes Experimental RandomNotes AutoSave"
 FILES=""
 for c in $PURE; do FILES="$FILES src/jp/kurowa/syndroid/$c.java"; done
 mkdir -p build/test-classes

@@ -63,7 +63,10 @@ public class NoteEditActivity extends Activity {
     }
     Snapshot snapshot() { return snapshot(bpmField != null ? bpmField.getText().toString() : lastBpmText); }
     /** 編集前に呼ぶ（未保存フラグも立てる） */
-    void pushHistory() { history.push(snapshot()); dirty = true; updateUndoButtons(); }
+    void pushHistory() {
+        history.push(snapshot()); dirty = true; updateUndoButtons();
+        scheduleAutosave(); updateSongInfo();
+    }
     void restore(Snapshot sn) {
         notes.clear();
         for (Note n : sn.notes) notes.add(n.copy());
@@ -80,6 +83,7 @@ public class NoteEditActivity extends Activity {
         if (roll != null) roll.invalidate();
         if (bendLane != null) bendLane.invalidate();
         updateUndoButtons();
+        scheduleAutosave(); updateSongInfo();
     }
     void doUndo() {
         Snapshot sn = history.undo(snapshot());
@@ -139,6 +143,41 @@ public class NoteEditActivity extends Activity {
         }, 700);
     }
 
+    // ---------- 自動保存 ----------
+    final Runnable autosaveRunnable = new Runnable() {
+        public void run() { writeAutosaveNow(); }
+    };
+    /** 変更のたびにデバウンスして自動保存を予約する */
+    void scheduleAutosave() {
+        handler.removeCallbacks(autosaveRunnable);
+        handler.postDelayed(autosaveRunnable, 800);
+    }
+    void writeAutosaveNow() {
+        if (!dirty) return;
+        try {
+            final byte[] bytes = AutoSave.encode(toProjectData(),
+                System.currentTimeMillis());
+            new Thread(new Runnable() { public void run() {
+                AppUi.writeAutosave(NoteEditActivity.this, bytes);
+            } }).start();
+        } catch (Exception ignored) {}
+    }
+    @Override protected void onPause() {
+        super.onPause();
+        handler.removeCallbacks(autosaveRunnable);
+        writeAutosaveNow();   // バックグラウンド移行前に確実に残す
+    }
+
+    /** 曲情報（ノート数・小節・秒）をステータス行に表示 */
+    void updateSongInfo() {
+        if (songInfoLabel == null) return;
+        double totalBeat = 0;
+        for (Note n : notes) totalBeat = Math.max(totalBeat, n.beat + n.len);
+        double bars = beatsPerBar > 0 ? totalBeat / beatsPerBar : 0;
+        double seconds = totalBeat * 60.0 / bpm();
+        songInfoLabel.setText(Strings.songInfo(notes.size(), bars, seconds));
+    }
+
     void refreshLanguage(boolean english) {
         Strings.save(this, english);
         String bpmText = bpmField.getText().toString();
@@ -170,7 +209,7 @@ public class NoteEditActivity extends Activity {
 
     RollView roll;
     BendLaneView bendLane;
-    TextView status, bankLabel, timeLabel;
+    TextView status, bankLabel, timeLabel, songInfoLabel;
     EditText lyricField, flagsField, bpmField;
     Button playButton, loopButton, barButton, bendRangeButton, undoButton, redoButton;
     final History<Snapshot> history = new History<Snapshot>(50);
@@ -237,6 +276,8 @@ public class NoteEditActivity extends Activity {
     boolean showPitchCurve = true;
     Voicebank.ResolveMode aliasMode = Voicebank.ResolveMode.VCV_FIRST;
     boolean lyricRomaji = false;   // 歌詞変換モード: false=Normal, true=a→あ
+    double snapGrid = 0.25;        // スナップ単位（拍）: 1 / 0.5 / 0.25 / 0=なし
+    boolean autosaveRestorePending = false;  // 自動保存からの復元中
     volatile int lastMissingCount = 0;  // 直近レンダリングで無音になったノート数
     Params pendingSdeParams;       // 開発者GUIから.sde書き出しへ渡す値
     final Map<String,double[]> builtinCache = new HashMap<String,double[]>();
@@ -250,10 +291,14 @@ public class NoteEditActivity extends Activity {
             .getBoolean("showPitchCurve", true);
         lyricRomaji = getSharedPreferences("syndroid", MODE_PRIVATE)
             .getBoolean("lyricRomaji", false);
+        snapGrid = UiMath.normalizeSnap(getSharedPreferences("syndroid",
+            MODE_PRIVATE).getFloat("snapGrid", 0.25f));
         selected = null;
         buildUi();
         Intent intent = getIntent();
         String sdpFile = intent != null ? intent.getStringExtra("sdpFile") : null;
+        autosaveRestorePending = intent != null
+            && intent.getBooleanExtra("autosaveRestore", false);
         if (sdpFile != null) {
             loadSdpFile(new File(sdpFile));
         } else {
@@ -298,6 +343,7 @@ public class NoteEditActivity extends Activity {
     void setAliasMode(Voicebank.ResolveMode m) {
         aliasMode = m;
         dirty = true;
+        scheduleAutosave();
         refreshBankLabel();
         setStatus(Strings.aliasModeStatus(aliasModeLabel(m)));
     }
@@ -362,7 +408,8 @@ public class NoteEditActivity extends Activity {
         }
         return p;
     }
-    void applyProjectData(Sdp.ProjectData p) {
+    void applyProjectData(Sdp.ProjectData p) { applyProjectData(p, false); }
+    void applyProjectData(Sdp.ProjectData p, boolean keepAutosave) {
         stopPlay();
         projectName = p.name;
         beatsPerBar = p.beatsPerBar;
@@ -414,6 +461,10 @@ public class NoteEditActivity extends Activity {
                 setStatus(Strings.singerNotFound(p.singerName));
         }
         dirty = false;
+        // 明示的に開いたプロジェクトが正。古い自動保存は破棄する
+        // （自動保存からの復元時は keepAutosave=true で残す）
+        if (!keepAutosave) AppUi.clearAutosave(this);
+        updateSongInfo();
     }
     void loadSdpFile(final File f) {
         setStatus(Strings.rendering);
@@ -429,8 +480,17 @@ public class NoteEditActivity extends Activity {
                     ? Ust.parse(bytes, f.getName().replaceAll("(?i)\\.ust$", ""))
                     : Sdp.parse(bytes);
                 runOnUiThread(new Runnable() { public void run() {
-                    applyProjectData(p);
-                    setStatus(Strings.ustImported(p.notes.size()) + " / " + p.name);
+                    boolean restoring = autosaveRestorePending;
+                    autosaveRestorePending = false;
+                    applyProjectData(p, restoring);
+                    if (restoring) {
+                        dirty = true;   // 復元直後は未保存扱い
+                        scheduleAutosave();
+                        setStatus(Strings.autosaveRestored + " / " + p.name);
+                    } else {
+                        setStatus(Strings.ustImported(p.notes.size())
+                            + " / " + p.name);
+                    }
                 } });
             } catch (final Exception e) {
                 runOnUiThread(new Runnable() { public void run() {
@@ -523,6 +583,7 @@ public class NoteEditActivity extends Activity {
                     if (!t.equals(lastBpmText)) {
                         history.push(snapshot(lastBpmText));
                         dirty = true;
+                        scheduleAutosave(); updateSongInfo();
                         lastBpmText = t;
                         updateUndoButtons();
                     }
@@ -634,15 +695,19 @@ public class NoteEditActivity extends Activity {
         root.addView(editScroll);
 
         bankLabel = label(Strings.bankBuiltin); bankLabel.setTextSize(12);
+        songInfoLabel = label(""); songInfoLabel.setTextSize(12);
+        songInfoLabel.setTextColor(0xFF6A1B9A);
         status = label(""); status.setTextSize(12);
         LinearLayout info = new LinearLayout(this);
         info.setOrientation(LinearLayout.VERTICAL);
         info.setPadding(dp(8), 0, dp(8), dp(4));
-        info.addView(bankLabel); info.addView(status);
+        info.addView(bankLabel); info.addView(songInfoLabel);
+        info.addView(status);
         root.addView(info);
         setContentView(root);
         syncFields();
         updateUndoButtons();
+        updateSongInfo();
     }
     void updateLoopButton() {
         if (loopButton == null) return;
@@ -726,6 +791,7 @@ public class NoteEditActivity extends Activity {
         beatsPerBar = beatsPerBar == 4 ? 3 : 4;
         if (barButton != null) barButton.setText(beatsPerBar + "/4");
         if (roll != null) roll.invalidate();
+        updateSongInfo();
         setStatus(Strings.timeSig(beatsPerBar));
     }
     // ---------- ノート重なり判定（単旋律） ----------
@@ -773,6 +839,7 @@ public class NoteEditActivity extends Activity {
                     if (!s.isEmpty() && !s.equals(lastBpmText)) {
                         history.push(snapshot(lastBpmText));
                         dirty = true;
+                        scheduleAutosave(); updateSongInfo();
                         bpmField.setText(s);
                         lastBpmText = s;
                         updateUndoButtons();
@@ -804,11 +871,12 @@ public class NoteEditActivity extends Activity {
             m.add(0, 12, 3, Strings.applyLyricFlags);
             m.add(0, 14, 4, Strings.resetBendSel);
             m.add(0, 17, 5, Strings.bulkLyrics);
-            m.add(0, 80, 6, Strings.copySel);
-            m.add(0, 81, 7, Strings.pasteSel);
-            m.add(0, 82, 8, Strings.deleteSelNotes);
-            m.add(0, 10, 9, Strings.deleteSel);
-            m.add(0, 11, 10, Strings.deleteAll);
+            m.add(0, 87, 6, Strings.transpose);
+            m.add(0, 80, 7, Strings.copySel);
+            m.add(0, 81, 8, Strings.pasteSel);
+            m.add(0, 82, 9, Strings.deleteSelNotes);
+            m.add(0, 10, 10, Strings.deleteSel);
+            m.add(0, 11, 11, Strings.deleteAll);
         } else if (menuIndex == 2) {
             m.add(0, 20, 0, Strings.newProjectBtn);
             m.add(0, 22, 1, Strings.projectSettings);
@@ -827,6 +895,12 @@ public class NoteEditActivity extends Activity {
             for (int i = 0; i < modes.length; i++)
                 aliasSub.add(0, 1100 + i, i, aliasModeLabel(modes[i])
                     + (modes[i] == aliasMode ? " ✓" : ""));
+            SubMenu snapSub = m.addSubMenu(Strings.snapSetting);
+            double[] snapValues = {1, 0.5, 0.25, 0};
+            String[] snapLabels = {"1/4", "1/8", "1/16", Strings.snapNone};
+            for (int i = 0; i < snapValues.length; i++)
+                snapSub.add(0, 1200 + i, i, snapLabels[i]
+                    + (snapGrid == snapValues[i] ? " ✓" : ""));
             SubMenu lyricConvTool = m.addSubMenu(Strings.lyricConvert);
             lyricConvTool.add(0, 62, 0, "Normal" + (!lyricRomaji ? " ✓" : ""));
             lyricConvTool.add(0, 63, 1, "a→あ" + (lyricRomaji ? " ✓" : ""));
@@ -872,6 +946,12 @@ public class NoteEditActivity extends Activity {
         popup.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
             public boolean onMenuItemClick(MenuItem item) {
                 int id = item.getItemId();
+                if (id >= 1200) {
+                    double[] snapValues = {1, 0.5, 0.25, 0};
+                    int idx = id - 1200;
+                    if (idx < snapValues.length) setSnapGrid(snapValues[idx]);
+                    return true;
+                }
                 if (id >= 1100) {
                     int idx = id - 1100;
                     Voicebank.ResolveMode[] modes = Voicebank.ResolveMode.values();
@@ -892,6 +972,7 @@ public class NoteEditActivity extends Activity {
                         }
                         saveEnginePref();
                         dirty = true;
+                        scheduleAutosave();
                         setStatus(applied ? Strings.sdeParamsApplied
                             : Strings.engineStatus(currentEngine.name,
                                 currentEngine.version));
@@ -912,6 +993,7 @@ public class NoteEditActivity extends Activity {
                         break;
                     }
                     case 86: showRandomNotesDialog(); break;
+                    case 87: showTransposeDialog(); break;
                     case 5: createDoc(REQ_SDP_OUT, projectName + ".sdp",
                                 "application/octet-stream"); break;
                     case 6:
@@ -1120,6 +1202,97 @@ public class NoteEditActivity extends Activity {
         AppToast.show(this, msg);
     }
     /** 試験運用機能: ランダム歌詞＆ノート生成ダイアログ */
+    void setSnapGrid(double grid) {
+        snapGrid = UiMath.normalizeSnap(grid);
+        getSharedPreferences("syndroid", MODE_PRIVATE).edit()
+            .putFloat("snapGrid", (float) snapGrid).apply();
+        setStatus(Strings.snapSetting + ": " + snapLabel(snapGrid));
+        if (roll != null) roll.invalidate();
+        if (bendLane != null) bendLane.invalidate();
+    }
+    String snapLabel(double grid) {
+        if (grid == 1) return "1/4";
+        if (grid == 0.5) return "1/8";
+        if (grid == 0.25) return "1/16";
+        return Strings.snapNone;
+    }
+
+    /** 移調対象: 選択中（複数選択優先）があればそれ、無ければ全ノート */
+    List<Note> transposeTargets() {
+        List<Note> targets = new ArrayList<Note>();
+        if (!multiSelection.isEmpty()) targets.addAll(multiSelection);
+        else if (selected != null) targets.add(selected);
+        else targets.addAll(notes);
+        return targets;
+    }
+    void showTransposeDialog() {
+        final List<Note> targets = transposeTargets();
+        if (targets.isEmpty()) {
+            setStatus(Strings.transposeNoNotes);
+            AppToast.show(this, Strings.transposeNoNotes);
+            return;
+        }
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), dp(8));
+        form.addView(label(Strings.transposeSemis));
+        final EditText semisIn = new EditText(this);
+        semisIn.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+            | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+        semisIn.setText("0");
+        semisIn.setSelectAllOnFocus(true);
+        form.addView(semisIn);
+        LinearLayout quick = new LinearLayout(this);
+        quick.setOrientation(LinearLayout.HORIZONTAL);
+        final int[] quickValues = {-12, -1, 1, 12};
+        for (final int q : quickValues) {
+            quick.addView(btn((q > 0 ? "+" : "") + q,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        semisIn.setText(String.valueOf(q));
+                    }
+                }));
+        }
+        form.addView(quick);
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(Strings.transpose)
+            .setView(form)
+            .setPositiveButton(Strings.apply,
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dlg, int w) {
+                        int semis = 0;
+                        try {
+                            semis = Integer.parseInt(
+                                semisIn.getText().toString().trim());
+                        } catch (Exception ignored) {}
+                        semis = Math.max(-24, Math.min(24, semis));
+                        applyTranspose(targets, semis);
+                    }
+                })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    void applyTranspose(List<Note> targets, int semis) {
+        if (semis == 0 || targets.isEmpty()) return;
+        List<Integer> midis = new ArrayList<Integer>();
+        for (Note n : targets) midis.add(n.midi);
+        // エディター/保存形式の音域は MIDI 24〜108。外れる場合は
+        // クランプせず全体を中止する。
+        if (!ToolMath.canTranspose(midis, semis, 24, 108)) {
+            setStatus(Strings.transposeOutOfRange);
+            AppToast.showLong(this, Strings.transposeOutOfRange);
+            return;
+        }
+        pushHistory();   // Undo 1回分（dirty・自動保存も）
+        for (Note n : targets) n.midi += semis;
+        syncFields();
+        if (roll != null) roll.invalidate();
+        if (bendLane != null) bendLane.invalidate();
+        String msg = Strings.transposed(semis, targets.size());
+        setStatus(msg);
+        AppToast.show(this, msg);
+    }
+
     void showRandomNotesDialog() {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
@@ -1262,6 +1435,7 @@ public class NoteEditActivity extends Activity {
                         [aliasSpinner.getSelectedItemPosition()];
                     if (newMode != aliasMode) setAliasMode(newMode);
                     dirty = true;
+                    scheduleAutosave();
                     String sid = picker.selectedId();
                     if (!sid.equals(singerId)) loadSinger(sid, null);
                     refreshBankLabel();
@@ -1297,6 +1471,8 @@ public class NoteEditActivity extends Activity {
                 if (roll != null) roll.invalidate();
                 if (bendLane != null) bendLane.invalidate();
                 dirty = false;
+                AppUi.clearAutosave(NoteEditActivity.this);
+                updateSongInfo();
                 setStatus(Strings.statusEmpty);
             }
         };
@@ -1337,6 +1513,7 @@ public class NoteEditActivity extends Activity {
         runOnUiThread(new Runnable() { public void run() { if (status != null) status.setText(s); } });
     }
     void syncFields() {
+        updateSongInfo();
         if (lyricField == null) return;
         if (selected != null) {
             lyricField.setText(selected.lyric);
@@ -1863,8 +2040,18 @@ public class NoteEditActivity extends Activity {
                 paint.setColor(UiMath.isBlackKey(m) ? 0xFFE8E8E8 : 0xFFFFFFFF);
                 cv.drawRect(kb, Math.max(rh, y), getWidth(), y + ch, paint);
             }
-            // 縦グリッド（小節線太め）
+            // 縦グリッド（スナップ単位の細線＋拍線＋小節線太め）
             int bStart = (int)Math.floor(beatOffset);
+            if (snapGrid > 0 && snapGrid < 1) {
+                paint.setColor(0xFFF0F0F0); paint.setStrokeWidth(1);
+                double gStart = Math.floor(beatOffset / snapGrid) * snapGrid;
+                for (double g = gStart; g <= beatOffset + BEATS; g += snapGrid) {
+                    if (Math.abs(g - Math.round(g)) < 1e-9) continue;  // 拍線と重複
+                    float x = xForBeat(g);
+                    if (x < kb || x > getWidth()) continue;
+                    cv.drawLine(x, rh, x, getHeight(), paint);
+                }
+            }
             for (int b = bStart; b <= beatOffset + BEATS; b++) {
                 float x = xForBeat(b);
                 if (x < kb || x > getWidth()) continue;
@@ -2154,7 +2341,10 @@ public class NoteEditActivity extends Activity {
                         if (!dragged && (Math.abs(x - downX) > dp(8)
                                 || Math.abs(y - downY) > dp(8))) dragged = true;
                         if (dragged) {
-                            double dBeat = Math.round((x - downX) / cellW() / 0.25) * 0.25;
+                            double rawDBeat = (x - downX) / cellW();
+                            double dBeat = snapGrid > 0
+                                ? Math.round(rawDBeat / snapGrid) * snapGrid
+                                : Math.round(rawDBeat * 100) / 100.0;
                             int dMidi = -(int) Math.round((y - downY) / cellH());
                             Set<Integer> moving = new HashSet<Integer>();
                             for (Note n : groupOrig.keySet()) moving.add(notes.indexOf(n));
@@ -2210,7 +2400,7 @@ public class NoteEditActivity extends Activity {
                                 || Math.abs(y - downY) > dp(8))) dragged = true;
                         if (dragged) {
                             moveNote.beat = UiMath.movedBeat(
-                                moveFromBeat, x - downX, cellW(), 0.25);
+                                moveFromBeat, x - downX, cellW(), snapGrid);
                             moveNote.midi = UiMath.movedMidi(
                                 moveFromMidi, y - downY, cellH(), 24, 108);
                             moveValid = !overlapsOthers(moveNote, moveNote.beat, moveNote.len);
@@ -2223,7 +2413,7 @@ public class NoteEditActivity extends Activity {
                         }
                     } else if (mode == MODE_RESIZE && resizeNote != null) {
                         double newLen = clampLenFor(resizeNote, UiMath.resizedLength(
-                            startLen, x - downX, cellW(), 0.25, 0.25));
+                            startLen, x - downX, cellW(), snapGrid, 0.25));
                         if (!dragged && newLen != resizeNote.len) {
                             pushHistory();   // 1ドラッグ=1回分
                             dragged = true;
@@ -2332,7 +2522,7 @@ public class NoteEditActivity extends Activity {
                     if (beatF < 0 || midi < 24 || midi > 108) return true;
                     boolean longPress = System.currentTimeMillis() - downAt > 500;
                     if (!longPress) {
-                        double beat = Math.floor(beatF);
+                        double beat = UiMath.snapBeat(beatF, snapGrid);
                         if (NoteLayout.overlaps(beat, 1, spans(), -1)) {
                             setStatus(Strings.overlapBlocked);
                             return true;
@@ -2889,6 +3079,7 @@ public class NoteEditActivity extends Activity {
                         getContentResolver().openInputStream(uri));
                     runOnUiThread(new Runnable() { public void run() {
                         dirty = true;
+                        scheduleAutosave();
                         loadSinger(singer.id, null);
                         if (pendingSingerRefresh != null) pendingSingerRefresh.run();
                         if (pendingSingerImported != null) pendingSingerImported.run();
@@ -2903,6 +3094,7 @@ public class NoteEditActivity extends Activity {
             try {
                 writeAll(uri, Sdp.toZip(toProjectData()));
                 dirty = false;
+                AppUi.clearAutosave(this);   // 明示保存済みなので自動保存は不要
                 AppUi.recordRecent(this, uri, data.getFlags(), projectName,
                     bank != null ? bank.name : singerName);
                 setStatus(Strings.projectSaved(projectName));

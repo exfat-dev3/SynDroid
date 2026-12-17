@@ -13,7 +13,7 @@ with the microphone. Fully offline, no ads, no tracking. UI in Japanese
 and English.
 
 - パッケージ: `jp.kurowa.syndroid` / Android 5.0 (API 21) 以上
-- ネイティブコードなし（CPUユニバーサル）、APK 約285KB
+- ネイティブコードなし（CPUユニバーサル）、APK 約300KB
 - 権限: マイク（`RECORD_AUDIO`）のみ。シンガーメーカーβの録音時に
   だけ要求され、それ以外の機能は権限なしで使えます。
   詳しくは [PRIVACY.md](PRIVACY.md)
@@ -70,6 +70,8 @@ velocity / modulation / intensity / formantScale。
   モジュレーション・子音速度・エンベロープ調整）
 - 歌詞一括変更、歌詞変換モード（Normal / a→あ ローマ字変換）、
   ダブルタップで歌詞選択（音源エイリアス候補＋検索）
+- 移調（全ノート／選択範囲、±半音）、スナップ設定
+  （1/4・1/8・1/16・なし）、曲情報表示（ノート数・小節・秒）
 - 日本語 / English 切り替え
 
 ### プロジェクト
@@ -77,6 +79,7 @@ velocity / modulation / intensity / formantScale。
 - 保存形式 `.sdp`（[SDP_FORMAT.md](SDP_FORMAT.md)）、
   UST 読み込み／書き出し、WAV 書き出し
 - 最近使ったプロジェクト、リリースノート表示
+- 自動保存と復元（未保存のまま閉じてもスタート画面から復元可能）
 
 ### シンガーメーカーβ
 

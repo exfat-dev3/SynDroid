@@ -75,9 +75,27 @@ public class Strings {
         randomNoteCount, randomRangeLow, randomRangeHigh,
         randomReplace, randomAppend, generate, recentRemoved,
         recentOpenFail, deleteFromHistory;
+    // 自動保存/移調/スナップ/曲情報 (v1.1-pre)
+    public static String restoreAutosave, discardAutosave, autosaveRestored,
+        transpose, transposeSemis, transposeOutOfRange, transposeNoNotes,
+        snapSetting, snapNone;
     public static String randomGenerated(int n) {
         return en ? "Generated " + n + " random note(s)"
                   : "ランダムノートを" + n + "個生成しました";
+    }
+    public static String transposed(int semis, int n) {
+        String sign = semis > 0 ? "+" : "";
+        return en ? "Transposed " + n + " note(s) by " + sign + semis + " semitone(s)"
+                  : n + "個のノートを" + sign + semis + "半音移調しました";
+    }
+    /** 曲情報: ノート数・小節数・秒数 */
+    public static String songInfo(int noteCount, double bars, double seconds) {
+        String barText = bars == Math.floor(bars)
+            ? String.valueOf((long) bars)
+            : String.format(java.util.Locale.ROOT, "%.1f", bars);
+        String secText = String.format(java.util.Locale.ROOT, "%.1f", seconds);
+        return en ? noteCount + " note(s) · " + barText + " bar(s) · " + secText + "s"
+                  : "ノート" + noteCount + "個 · " + barText + "小節 · " + secText + "秒";
     }
     public static String renderingProgress(int done, int total) {
         return en ? "Rendering… " + done + "/" + total + " notes"
@@ -353,6 +371,15 @@ public class Strings {
             recentRemoved = "履歴から削除しました";
             recentOpenFail = "このプロジェクトを開けませんでした。履歴から削除しますか？";
             deleteFromHistory = "履歴から削除";
+            restoreAutosave = "前回の編集を復元";
+            discardAutosave = "自動保存を破棄";
+            autosaveRestored = "前回の編集を復元しました（未保存）";
+            transpose = "移調…";
+            transposeSemis = "半音数（-24〜+24、選択中があれば選択範囲のみ）";
+            transposeOutOfRange = "音域外になるため移調を中止しました";
+            transposeNoNotes = "移調するノートがありません";
+            snapSetting = "スナップ（グリッド）";
+            snapNone = "なし";
         } else {
             file = "File"; edit = "Edit"; project = "Project";
             tools = "Tools"; help = "Help"; settings = "Settings";
@@ -505,6 +532,15 @@ public class Strings {
             recentRemoved = "Removed from history";
             recentOpenFail = "Could not open this project. Remove it from history?";
             deleteFromHistory = "Remove from history";
+            restoreAutosave = "Restore last session";
+            discardAutosave = "Discard autosave";
+            autosaveRestored = "Restored last session (unsaved)";
+            transpose = "Transpose…";
+            transposeSemis = "Semitones (-24 to +24; selection only if selected)";
+            transposeOutOfRange = "Transpose cancelled: notes would leave the pitch range";
+            transposeNoNotes = "No notes to transpose";
+            snapSetting = "Snap (grid)";
+            snapNone = "Off";
         }
     }
 }
