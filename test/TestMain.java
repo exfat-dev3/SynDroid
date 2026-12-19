@@ -1382,17 +1382,18 @@ public class TestMain {
         // リリースノートデータ
         {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
-            // v1.3.3 が先頭、v1.3 / v1.2.1 / v1.2 / v1.1-pre / v1.0 の項目も残る
+            // v1.3.5 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 9 && notes.get(0).version.equals("1.3.4")
-                && notes.get(1).version.equals("1.3.3")
-                && notes.get(2).version.equals("1.3.2")
-                && notes.get(3).version.equals("1.3.1")
-                && notes.get(4).version.equals("1.3")
-                && notes.get(5).version.equals("1.2.1")
-                && notes.get(6).version.equals("1.2")
-                && notes.get(7).version.equals("1.1-pre")
-                && notes.get(8).version.equals("1.0")
+                notes.size() == 10 && notes.get(0).version.equals("1.3.5")
+                && notes.get(1).version.equals("1.3.4")
+                && notes.get(2).version.equals("1.3.3")
+                && notes.get(3).version.equals("1.3.2")
+                && notes.get(4).version.equals("1.3.1")
+                && notes.get(5).version.equals("1.3")
+                && notes.get(6).version.equals("1.2.1")
+                && notes.get(7).version.equals("1.2")
+                && notes.get(8).version.equals("1.1-pre")
+                && notes.get(9).version.equals("1.0")
                 && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
                 && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty()
                 && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty()
@@ -1402,8 +1403,9 @@ public class TestMain {
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("1.3.4")
-                && ReleaseNotes.VERSION_CODE == 22
+                && ReleaseNotes.VERSION_NAME.equals("1.3.5")
+                && ReleaseNotes.VERSION_CODE == 23
+                && ReleaseNotes.text(false).contains("v1.3.5")
                 && ReleaseNotes.text(false).contains("v1.3.4")
                 && ReleaseNotes.text(false).contains("v1.3.3")
                 && ReleaseNotes.text(false).contains("v1.3")
@@ -1412,6 +1414,52 @@ public class TestMain {
                 && ReleaseNotes.text(false).contains("v1.1-pre")
                 && ReleaseNotes.text(false).contains("v1.0")
                 && ReleaseNotes.text(true).contains("v1.2"), "");
+            // ピッチパターン（開始5種・終了5種）
+            {
+                double[] startFirst = {-200, 150, -400, -80, 0};
+                double[] endLast = {-200, 150, -400, -80, -150};
+                boolean okStart = true, okEnd = true, okShort = true;
+                for (int i = 0; i < 5; i++) {
+                    List<PitchCurve.BendPoint> sp =
+                        PitchPatterns.startPoints(i, 1.0);
+                    okStart &= sp.get(0).ratio == 0
+                        && sp.get(0).cents == startFirst[i]
+                        && sp.get(sp.size() - 1).cents == 0
+                        && sp.get(sp.size() - 1).ratio <= 0.5;
+                    List<PitchCurve.BendPoint> ep =
+                        PitchPatterns.endPoints(i, 1.0);
+                    okEnd &= ep.get(0).cents == 0
+                        && ep.get(0).ratio >= 0.5
+                        && ep.get(ep.size() - 1).ratio == 1.0
+                        && ep.get(ep.size() - 1).cents == endLast[i];
+                    // 短いノートでも範囲内・昇順・中間で干渉しない
+                    List<PitchCurve.BendPoint> both = PitchPatterns.applyEnd(
+                        PitchPatterns.applyStart(null, i, 0.25), i, 0.25);
+                    double prev = -1;
+                    for (PitchCurve.BendPoint b : both) {
+                        okShort &= b.ratio >= 0 && b.ratio <= 1
+                            && b.ratio >= prev
+                            && Math.abs(b.cents) <= 400;
+                        prev = b.ratio;
+                    }
+                }
+                check("pitch-patterns-start", okStart, "");
+                check("pitch-patterns-end", okEnd, "");
+                check("pitch-patterns-short-note", okShort, "");
+                // 開始と終了を組み合わせても互いを壊さない・中間点保持
+                List<PitchCurve.BendPoint> base =
+                    new ArrayList<PitchCurve.BendPoint>();
+                base.add(new PitchCurve.BendPoint(0.5, 30));
+                List<PitchCurve.BendPoint> combo = PitchPatterns.applyEnd(
+                    PitchPatterns.applyStart(base, 2, 2.0), 2, 2.0);
+                boolean hasMid = false;
+                for (PitchCurve.BendPoint b : combo)
+                    if (b.ratio == 0.5 && b.cents == 30) hasMid = true;
+                check("pitch-patterns-combo",
+                    combo.get(0).cents == -400
+                    && combo.get(combo.size() - 1).cents == -400
+                    && hasMid, "pts=" + combo.size());
+            }
             check("experimental-flag",
                 Experimental.ALL.length >= 1
                 && Experimental.FLAG_RANDOM_NOTES.equals(Experimental.ALL[0]), "");

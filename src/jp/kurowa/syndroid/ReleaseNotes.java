@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 22;
-    public static final String VERSION_NAME = "1.3.4";
+    public static final int VERSION_CODE = 23;
+    public static final String VERSION_NAME = "1.3.5";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("1.3.5",
+            "・UIを整理して簡単操作に: 編集画面は大きな再生ボタン・BPM・ループ・元に戻す/やり直しと4つのツールだけに絞り、メニューは「≡メニュー」1つに統合。拍子・メトロノーム・再生速度・先頭へとトラック（M/S・音量）は「その他」タブへ移設し、シンガー名だけ小さく表示\n・その他タブをカテゴリ分け（編集ツール／再生設定／シンガー・トラック／書き出し・保存／表示／設定・ヘルプ）し、おまかせを一番目立つ大きなボタンに。ボタンは最小48dpで大きく読みやすく\n・ノートプロパティは基本（歌詞・音程・強さ）を上に、詳細（微分音・子音速度・モジュレーション・ポルタメント・ビブラート）は折りたたみに\n・空プロジェクト時は「タップしてノートを置く→再生」の簡単ガイドをロール上に表示\n・ピッチパターン追加: ノートプロパティタブに開始5種（下からしゃくり上げ／上から落とし込み／深いしゃくり／軽いしゃくり／沈んでから上がる）と終了5種（下へフォール／上へ跳ね上げ／深いフォール／軽いフォール／上がってから落とす）を名前付きボタンで用意。選択中（複数選択含む）／全ノートへワンタップ適用、開始と終了は組み合わせ可能、Undo1回で戻せる",
+            "• Simpler UI: the edit screen now shows only a big Play button, BPM, loop, undo/redo and the four tools; menus are unified into one \u2261 Menu button. Time signature, metronome, playback speed, go-to-start and the track row (M/S, volume) moved to the More tab, with just the singer name shown small\n• More tab is categorized (Edit Tools / Playback / Singer & Track / Export & Save / Display / Settings & Help) with Omakase as a big prominent button; buttons are at least 48dp\n• Note Properties puts basics (lyric, pitch, dynamics) first and folds advanced items (detune, velocity, modulation, portamento, vibrato)\n• Empty projects show a quick guide over the roll: tap to place notes, then press Play\n• Pitch patterns: five start patterns (Scoop up / Drop in / Deep scoop / Light scoop / Dip then rise) and five end patterns (Fall down / Jump up / Deep fall / Light fall / Rise then fall) as named buttons in the Note Properties tab. One-tap apply to selected (including multi-selection) or all notes; start and end combine; one Undo step"));
         list.add(new Entry("1.3.4",
             "・音が出ない不具合を修正: ステレオ再生用AudioTrackのバッファ最小値をモノラル構成で取得していたため、環境（Waydroid等）で未初期化のまま無音になっていた。ステレオ構成で取得し十分なバッファを確保、初期化/書き込み失敗時はモノラル静的再生へ自動フォールバック。保存済み設定に異常な0/NaNがあってもデフォルトへ戻すガード追加\n・パート機能を削除し、下部タブ「ノート編集 / ノートプロパティ / その他」を追加。プロパティは右ドロワーから下部タブ画面へ、その他タブにツール・書き出し・表示/設定の入口を集約（上部バーは共通、タブ切替で編集状態は保持）",
             "• Fixed silent playback: the stereo AudioTrack buffer minimum was queried for mono, leaving the track uninitialized (silent) on some environments such as Waydroid. Now queried for stereo with a larger buffer, with automatic fallback to mono static playback if initialization/writes fail. Guard against abnormal zero/NaN saved settings\n• Removed the parts feature; added bottom tabs Note Edit / Note Properties / More. Properties moved from the right drawer to a bottom-tab screen; More collects tools, export and display/settings entries (shared top bar, edit state kept across tabs)"));

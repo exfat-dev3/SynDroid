@@ -266,6 +266,9 @@ public class NoteEditActivity extends Activity {
         double bars = beatsPerBar > 0 ? totalBeat / beatsPerBar : 0;
         double seconds = totalBeat * 60.0 / bpm();
         songInfoLabel.setText(Strings.songInfo(notes.size(), bars, seconds));
+        if (guideLabel != null)
+            guideLabel.setVisibility(notes.isEmpty()
+                ? View.VISIBLE : View.GONE);
     }
 
     void refreshLanguage(boolean english) {
@@ -319,6 +322,9 @@ public class NoteEditActivity extends Activity {
     boolean laneOpen = true;
     int laneHeightDp = 60;    // 表現レーンの高さ（ハンドルで変更、保存）
     LinearLayout trackRowView;
+    TextView singerSmallLabel, guideLabel;
+    boolean propDetailOpen = false;
+    boolean pitchPatternAll = false; // ピッチパターン適用先: false=選択中 true=全ノート
     View laneHandleView;
     View drawerScrim;
     HorizontalScrollView editScroll;
@@ -472,6 +478,7 @@ public class NoteEditActivity extends Activity {
             : Singers.BUILTIN_ID.equals(singerId) ? Strings.builtinSinger
             : singerName;
         if (trackNameLabel != null) trackNameLabel.setText(singer);
+        if (singerSmallLabel != null) singerSmallLabel.setText("♪ " + singer);
         bankLabel.setText(projectName + " / " + Strings.singer + ": " + singer
             + (bank != null ? " (" + bank.aliasCount()
                 + (Strings.en ? " samples)" : "音)") : "")
@@ -670,10 +677,10 @@ public class NoteEditActivity extends Activity {
     Button btn(String text, View.OnClickListener l) {
         Button b = new Button(this); b.setText(text); b.setOnClickListener(l);
         b.setAllCaps(false);
-        b.setTextSize(14);
-        b.setMinHeight(dp(36));
-        b.setMinimumHeight(dp(36));
-        b.setPadding(dp(8), dp(2), dp(8), dp(2));
+        b.setTextSize(15);
+        b.setMinHeight(dp(48));
+        b.setMinimumHeight(dp(48));
+        b.setPadding(dp(10), dp(4), dp(10), dp(4));
         return b;
     }
     LinearLayout row(View... views) {
@@ -874,14 +881,16 @@ public class NoteEditActivity extends Activity {
         playButton = btn(Strings.play, new View.OnClickListener() {
             public void onClick(View v) { if (playing) stopPlay(); else startPlay(); }
         });
-        playButton.setTextColor(0xFFFFFFFF); playButton.setTextSize(15);
-        playButton.setBackground(roundBg(themeAccentColor(), 20));
-        playButton.setPadding(dp(16), dp(4), dp(16), dp(4));
+        playButton.setTextColor(0xFFFFFFFF); playButton.setTextSize(17);
+        playButton.setTypeface(Typeface.DEFAULT_BOLD);
+        playButton.setBackground(roundBg(themeAccentColor(), 24));
+        playButton.setMinWidth(dp(104));
+        playButton.setPadding(dp(20), dp(6), dp(20), dp(6));
         loopButton = btn(Strings.loop, new View.OnClickListener() {
             public void onClick(View v) { loop = !loop; updateLoopButton(); }
         });
         updateLoopButton();
-        metronomeButton = btn("♩", new View.OnClickListener() {
+        metronomeButton = btn("♩ " + Strings.metronome, new View.OnClickListener() {
             public void onClick(View v) { setMetronome(!metronomeOn); }
         });
         metronomeButton.setContentDescription(Strings.metronome);
@@ -914,36 +923,47 @@ public class NoteEditActivity extends Activity {
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setBackgroundColor(themeMenuColor());
         topBar.setPadding(dp(4), dp(2), dp(4), dp(2));
-        TextView logo = new TextView(this);
-        logo.setText("SynDroid"); logo.setTextColor(themeMenuTextColor());
-        logo.setTextSize(16); logo.setTypeface(Typeface.DEFAULT_BOLD);
-        logo.setPadding(dp(8), dp(4), dp(2), dp(4));
-        topBar.addView(logo);
-        String[] menus = {Strings.file, Strings.edit, Strings.project,
-            Strings.tools, Strings.help, Strings.settings};
-        for (int i = 0; i < menus.length; i++) topBar.addView(menuLabel(menus[i], i));
-        TextView divider = label("│");
-        divider.setTextColor(themeMenuTextColor());
-        topBar.addView(divider);
-        topBar.addView(barButton);
+        // メニューは「≡メニュー」1つに統合（カテゴリを選ぶと従来メニューが開く）
+        final Button menuButton = btn("≡ " + L("メニュー", "Menu"),
+            new View.OnClickListener() {
+                public void onClick(View anchor) {
+                    String[] menus = {Strings.file, Strings.edit,
+                        Strings.project, Strings.tools, Strings.help,
+                        Strings.settings};
+                    PopupMenu popup = new PopupMenu(
+                        NoteEditActivity.this, anchor);
+                    for (int i = 0; i < menus.length; i++)
+                        popup.getMenu().add(0, i, i, menus[i]);
+                    popup.setOnMenuItemClickListener(
+                        new PopupMenu.OnMenuItemClickListener() {
+                            public boolean onMenuItemClick(
+                                    android.view.MenuItem item) {
+                                showMenu(item.getItemId(), anchor);
+                                return true;
+                            }
+                        });
+                    popup.show();
+                }
+            });
+        topBar.addView(menuButton);
+        singerSmallLabel = label("♪ " + Strings.builtinSinger);
+        singerSmallLabel.setTextSize(12);
+        singerSmallLabel.setSingleLine(true);
+        singerSmallLabel.setPadding(dp(6), 0, dp(2), 0);
+        topBar.addView(singerSmallLabel);
         topBar.addView(label(" BPM"));
         topBar.addView(bpmField);
-        topBar.addView(btn("|◀", new View.OnClickListener() {
-            public void onClick(View v) { seekToStart(); }
-        }));
         topBar.addView(playButton);
         topBar.addView(loopButton);
-        topBar.addView(metronomeButton);
-        topBar.addView(speedButton);
-        topBar.addView(timeLabel);
         topBar.addView(undoButton);
         topBar.addView(redoButton);
+        topBar.addView(timeLabel);
         HorizontalScrollView topScroll = new HorizontalScrollView(this);
         topScroll.setBackgroundColor(themeMenuColor());
         topScroll.setHorizontalScrollBarEnabled(false);
         topScroll.addView(topBar);
         root.addView(topScroll, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
 
         // ===== 2段目: トラック＋パート帯を1段に統合（薄く） =====
         LinearLayout trackRow = new LinearLayout(this);
@@ -1001,14 +1021,7 @@ public class NoteEditActivity extends Activity {
         View spacer = new View(this);
         trackRow.addView(spacer, new LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        Button panelBtn = btn(L("プロパティ", "Properties"),
-            new View.OnClickListener() {
-                public void onClick(View v) { selectTab(1); }
-            });
-        trackRow.addView(panelBtn);
-        trackRowView = trackRow;
-        root.addView(trackRow, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+        trackRowView = trackRow; // 「その他」タブへ移設（編集画面をすっきり）
 
         // ===== タブページ: ノート編集（ロール＋レーン＋編集行） =====
         editPage = new LinearLayout(this);
@@ -1033,10 +1046,10 @@ public class NoteEditActivity extends Activity {
             toolButtons[i] = btn(toolNames[i], new View.OnClickListener() {
                 public void onClick(View v) { setTool(tool); }
             });
-            toolButtons[i].setTextSize(12);
-            toolButtons[i].setPadding(dp(6), dp(2), dp(6), dp(2));
+            toolButtons[i].setTextSize(13);
+            toolButtons[i].setPadding(dp(6), dp(4), dp(6), dp(4));
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
-                dp(64), dp(40));
+                dp(76), dp(48));
             tp.setMargins(0, dp(2), 0, dp(2));
             toolColumn.addView(toolButtons[i], tp);
         }
@@ -1046,6 +1059,20 @@ public class NoteEditActivity extends Activity {
             Gravity.END | Gravity.CENTER_VERTICAL);
         toolLp.setMargins(0, 0, dp(6), 0);
         middle.addView(toolColumn, toolLp);
+        // 空プロジェクト時の簡単ガイド（ノートを置くと消える）
+        guideLabel = new TextView(this);
+        guideLabel.setText(L(
+            "① ピアノロールをタップしてノートを置く\n② 上の「▶ 再生」で歌を聞く\n歌詞はノートをダブルタップで変更",
+            "1. Tap the piano roll to place notes\n2. Press Play above to listen\nDouble-tap a note to change its lyric"));
+        guideLabel.setTextSize(15);
+        guideLabel.setGravity(Gravity.CENTER);
+        guideLabel.setTextColor(darkTheme() ? 0xFFEEEEEE : 0xFF555555);
+        guideLabel.setBackground(roundBg(darkTheme() ? 0xCC303030 : 0xCCFFFFFF, 16));
+        guideLabel.setPadding(dp(18), dp(14), dp(18), dp(14));
+        FrameLayout.LayoutParams guideLp = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        middle.addView(guideLabel, guideLp);
         editPage.addView(middle, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         updateToolButtons();
@@ -1092,7 +1119,7 @@ public class NoteEditActivity extends Activity {
         bendScroll.setHorizontalScrollBarEnabled(false);
         bendScroll.addView(bendHeader);
         editPage.addView(bendScroll, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
         laneHandleView = makeResizeHandle(false);
         editPage.addView(laneHandleView, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(16)));
@@ -1136,7 +1163,7 @@ public class NoteEditActivity extends Activity {
         editScroll.addView(editRow);
         editScroll.setVisibility(selected != null ? View.VISIBLE : View.GONE);
         editPage.addView(editScroll, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
 
         // ===== ステータス1行 =====
         bankLabel = label(Strings.bankBuiltin); bankLabel.setTextSize(11);
@@ -1178,9 +1205,10 @@ public class NoteEditActivity extends Activity {
             tabButtons[i] = btn(tabNames[i], new View.OnClickListener() {
                 public void onClick(View v) { selectTab(tab); }
             });
-            tabButtons[i].setTextSize(13);
+            tabButtons[i].setTextSize(14);
+            tabButtons[i].setTypeface(Typeface.DEFAULT_BOLD);
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
-                0, dp(44), 1f);
+                0, dp(52), 1f);
             tp.setMargins(dp(2), 0, dp(2), 0);
             tabBar.addView(tabButtons[i], tp);
         }
@@ -4873,8 +4901,20 @@ public class NoteEditActivity extends Activity {
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(12), dp(8), dp(12), dp(16));
         form.setBackgroundColor(darkTheme() ? 0xFF303030 : 0xFFFAFAFA);
-        omHeader(form, L("ツール", "Tools"));
-        moreButton(form, L("おまかせ…", "Omakase (Auto-tune)…"), 88);
+        // おまかせは一番目立つ位置に大きなボタンで
+        Button omakaseBtn = btn(L("✨ おまかせ自動調整…", "✨ Omakase (Auto-tune)…"),
+            new View.OnClickListener() {
+                public void onClick(View v) { handleMenuId(88); }
+            });
+        omakaseBtn.setBackground(roundBg(themeAccentColor(), 16));
+        omakaseBtn.setTextColor(0xFFFFFFFF);
+        omakaseBtn.setTextSize(16);
+        omakaseBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams omLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
+        omLp.setMargins(0, dp(4), 0, dp(4));
+        form.addView(omakaseBtn, omLp);
+        omHeader(form, L("編集ツール", "Edit Tools"));
         moreButton(form, L("移調…", "Transpose…"), 87);
         moreButton(form, L("歌詞一括入力…", "Bulk Lyrics…"), 17);
         moreButton(form, L("全選択", "Select All"), 2000);
@@ -4882,6 +4922,45 @@ public class NoteEditActivity extends Activity {
         moreButton(form, L("ヒューマナイズ", "Humanize"), 2005);
         moreButton(form, L("レガート", "Legato"), 2006);
         moreButton(form, L("スケールスナップ", "Scale Snap"), 2050);
+        omHeader(form, L("再生設定", "Playback"));
+        // 拍子・メトロノーム・速度・先頭へ（編集画面から移設）
+        LinearLayout playRow = new LinearLayout(this);
+        playRow.setOrientation(LinearLayout.HORIZONTAL);
+        playRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView barLabel = label(L("拍子", "Time sig."));
+        barLabel.setPadding(0, 0, dp(4), 0);
+        playRow.addView(barLabel);
+        if (barButton.getParent() != null)
+            ((android.view.ViewGroup) barButton.getParent()).removeView(barButton);
+        playRow.addView(barButton);
+        if (metronomeButton.getParent() != null)
+            ((android.view.ViewGroup) metronomeButton.getParent())
+                .removeView(metronomeButton);
+        playRow.addView(metronomeButton);
+        TextView speedLabel = label(L("速度", "Speed"));
+        speedLabel.setPadding(dp(6), 0, dp(4), 0);
+        playRow.addView(speedLabel);
+        if (speedButton.getParent() != null)
+            ((android.view.ViewGroup) speedButton.getParent())
+                .removeView(speedButton);
+        playRow.addView(speedButton);
+        playRow.addView(btn(L("⏮ 先頭へ", "⏮ Start"),
+            new View.OnClickListener() {
+                public void onClick(View v) { seekToStart(); }
+            }));
+        HorizontalScrollView playScroll = new HorizontalScrollView(this);
+        playScroll.setHorizontalScrollBarEnabled(false);
+        playScroll.addView(playRow);
+        form.addView(playScroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+        omHeader(form, L("シンガー・トラック", "Singer / Track"));
+        if (trackRowView != null) {
+            if (trackRowView.getParent() != null)
+                ((android.view.ViewGroup) trackRowView.getParent())
+                    .removeView(trackRowView);
+            form.addView(trackRowView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+        }
         omHeader(form, L("書き出し・保存", "Export / Save"));
         moreButton(form, Strings.exportWav, 3);
         moreButton(form, L("MIDI書き出し", "Export MIDI"), 94);
@@ -4891,7 +4970,7 @@ public class NoteEditActivity extends Activity {
         moreButton(form, L("テンプレート保存", "Save Template"), 95);
         moreButton(form, L("テンプレート読み込み", "Load Template"), 96);
         moreButton(form, L("自動バックアップ", "Auto Backups"), 98);
-        omHeader(form, L("表示・設定", "Display / Settings"));
+        omHeader(form, L("表示", "Display"));
         Button themeBtn = btn(L("テーマ切替", "Switch Theme"),
             new View.OnClickListener() {
                 public void onClick(View v) {
@@ -4899,10 +4978,12 @@ public class NoteEditActivity extends Activity {
                 }
             });
         themeBtn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        themeBtn.setPadding(dp(14), 0, dp(14), 0);
         form.addView(themeBtn, moreLp());
         moreButton(form, L("ズームリセット", "Reset Zoom"), 2224);
         moreButton(form, L("全体フィット表示", "Fit All"), 2225);
         moreButton(form, L("ピッチカーブ表示切替", "Toggle Pitch Curve"), 53);
+        omHeader(form, L("設定・ヘルプ", "Settings / Help"));
         moreButton(form, L("プロジェクト設定", "Project Settings"), 22);
         moreButton(form, L("プロジェクト統計", "Project Statistics"), 97);
         moreButton(form, L("キーボードショートカット", "Keyboard Shortcuts"), 99);
@@ -4918,7 +4999,7 @@ public class NoteEditActivity extends Activity {
     }
     LinearLayout.LayoutParams moreLp() {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
         lp.setMargins(0, dp(2), 0, dp(2));
         return lp;
     }
@@ -4927,6 +5008,7 @@ public class NoteEditActivity extends Activity {
             public void onClick(View v) { handleMenuId(menuId); }
         });
         b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        b.setTextSize(15);
         b.setPadding(dp(14), 0, dp(14), 0);
         form.addView(b, moreLp());
     }
@@ -4936,8 +5018,8 @@ public class NoteEditActivity extends Activity {
         rowL.setOrientation(LinearLayout.HORIZONTAL);
         rowL.setGravity(Gravity.CENTER_VERTICAL);
         TextView tv = label(labelText);
-        tv.setTextSize(13);
-        rowL.addView(tv, new LinearLayout.LayoutParams(dp(108),
+        tv.setTextSize(14);
+        rowL.addView(tv, new LinearLayout.LayoutParams(dp(116),
             ViewGroup.LayoutParams.WRAP_CONTENT));
         EditText input = new EditText(this);
         styleInput(input);
@@ -4956,12 +5038,12 @@ public class NoteEditActivity extends Activity {
         rowL.setOrientation(LinearLayout.HORIZONTAL);
         rowL.setGravity(Gravity.CENTER_VERTICAL);
         TextView tv = label(labelText);
-        tv.setTextSize(13);
-        rowL.addView(tv, new LinearLayout.LayoutParams(dp(108),
+        tv.setTextSize(14);
+        rowL.addView(tv, new LinearLayout.LayoutParams(dp(116),
             ViewGroup.LayoutParams.WRAP_CONTENT));
         SeekBar bar = new SeekBar(this);
         bar.setMax(max);
-        bar.setMinHeight(dp(36));
+        bar.setMinHeight(dp(48));
         android.content.res.ColorStateList tint =
             android.content.res.ColorStateList.valueOf(themeAccentColor());
         bar.setProgressTintList(tint);
@@ -4991,35 +5073,94 @@ public class NoteEditActivity extends Activity {
         propLyric = panelInput(form, L("歌詞", "Lyric"), L("あ", "a"));
         propMidi = panelInput(form, L("音程（MIDI）", "Pitch (MIDI)"), "60");
         propMidi.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        propDetune = panelInput(form, L("微分音（cent）", "Detune (cents)"), "0");
-        propDetune.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
-            | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
         propIntensity = panelInput(form, L("強さ DYN", "Dynamics"), "100");
         propIntensity.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        propVelocity = panelInput(form, L("子音速度 VEL", "Velocity"), "100");
+        // ピッチパターン（開始5種・終了5種、ワンタップ適用）
+        omHeader(form, L("ピッチパターン", "Pitch Patterns"));
+        final Button[] targetBtns = new Button[2];
+        LinearLayout targetRow = new LinearLayout(this);
+        targetRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] targetNames = {L("選択中のノート", "Selected"),
+            L("全ノート", "All notes")};
+        for (int i = 0; i < 2; i++) {
+            final boolean all = i == 1;
+            targetBtns[i] = btn(targetNames[i], new View.OnClickListener() {
+                public void onClick(View v) {
+                    pitchPatternAll = all;
+                    for (int j = 0; j < 2; j++) {
+                        boolean active = (j == 1) == pitchPatternAll;
+                        targetBtns[j].setBackground(roundBg(
+                            active ? themeAccentColor() : 0xFFEEEEEE, 12));
+                        targetBtns[j].setTextColor(
+                            active ? 0xFFFFFFFF : 0xFF555555);
+                    }
+                }
+            });
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                0, dp(48), 1f);
+            tlp.setMargins(dp(2), dp(2), dp(2), dp(2));
+            targetRow.addView(targetBtns[i], tlp);
+        }
+        targetBtns[0].setBackground(roundBg(themeAccentColor(), 12));
+        targetBtns[0].setTextColor(0xFFFFFFFF);
+        form.addView(targetRow);
+        addPitchPatternButtons(form, true);
+        addPitchPatternButtons(form, false);
+        // 詳細は折りたたみ（デフォルト閉じ）
+        final LinearLayout detail = new LinearLayout(this);
+        detail.setOrientation(LinearLayout.VERTICAL);
+        detail.setVisibility(propDetailOpen ? View.VISIBLE : View.GONE);
+        final Button detailToggle = btn("", null);
+        detailToggle.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        detailToggle.setText(propDetailOpen
+            ? L("詳細設定 ▲", "Advanced ▲") : L("詳細設定 ▼", "Advanced ▼"));
+        detailToggle.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                propDetailOpen = !propDetailOpen;
+                detail.setVisibility(propDetailOpen
+                    ? View.VISIBLE : View.GONE);
+                detailToggle.setText(propDetailOpen
+                    ? L("詳細設定 ▲", "Advanced ▲")
+                    : L("詳細設定 ▼", "Advanced ▼"));
+            }
+        });
+        LinearLayout.LayoutParams dtLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+        dtLp.setMargins(0, dp(6), 0, dp(2));
+        form.addView(detailToggle, dtLp);
+        form.addView(detail);
+        propDetune = panelInput(detail, L("微分音（cent）", "Detune (cents)"), "0");
+        propDetune.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+            | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+        propVelocity = panelInput(detail, L("子音速度 VEL", "Velocity"), "100");
         propVelocity.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        propModulation = panelInput(form, L("モジュレーション", "Modulation"), "0");
+        propModulation = panelInput(detail, L("モジュレーション", "Modulation"), "0");
         propModulation.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        omHeader(form, L("ポルタメント", "Portamento"));
-        propPortamento = panelInput(form, L("長さ（ms）", "Length (ms)"), "50");
+        omHeader(detail, L("ポルタメント", "Portamento"));
+        propPortamento = panelInput(detail, L("長さ（ms）", "Length (ms)"), "50");
         propPortamento.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        omHeader(form, L("ビブラート", "Vibrato"));
+        omHeader(detail, L("ビブラート", "Vibrato"));
         propVibOn = new CheckBox(this);
         propVibOn.setText(L("ビブラート", "Vibrato"));
         propVibOn.setTextColor(darkTheme() ? 0xFFEEEEEE : 0xFF333333);
-        propVibOn.setMinHeight(dp(36));
-        form.addView(propVibOn);
-        propVibDepth = panelSeek(form, L("深さ（cent）", "Depth (cents)"), 100);
-        propVibPeriod = panelSeek(form, L("周期（ms）", "Period (ms)"), 400);
-        propVibStart = panelSeek(form, L("開始位置（%）", "Start (%)"), 100);
-        propVibFadeIn = panelSeek(form, L("フェードイン（%）", "Fade in (%)"), 100);
-        propVibFadeOut = panelSeek(form, L("フェードアウト（%）", "Fade out (%)"), 100);
+        propVibOn.setMinHeight(dp(48));
+        detail.addView(propVibOn);
+        propVibDepth = panelSeek(detail, L("深さ（cent）", "Depth (cents)"), 100);
+        propVibPeriod = panelSeek(detail, L("周期（ms）", "Period (ms)"), 400);
+        propVibStart = panelSeek(detail, L("開始位置（%）", "Start (%)"), 100);
+        propVibFadeIn = panelSeek(detail, L("フェードイン（%）", "Fade in (%)"), 100);
+        propVibFadeOut = panelSeek(detail, L("フェードアウト（%）", "Fade out (%)"), 100);
         Button apply = btn(L("適用", "Apply"), new View.OnClickListener() {
             public void onClick(View v) { applyPropertyPanel(); }
         });
         apply.setBackground(roundBg(themeAccentColor(), 16));
         apply.setTextColor(0xFFFFFFFF);
-        form.addView(apply);
+        apply.setTextSize(16);
+        apply.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams apLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+        apLp.setMargins(0, dp(8), 0, 0);
+        form.addView(apply, apLp);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(form);
         LinearLayout panel = new LinearLayout(this);
@@ -5028,6 +5169,71 @@ public class NoteEditActivity extends Activity {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT));
         return panel;
+    }
+
+
+    /** 開始/終了ピッチパターンのボタン列（名前付き、2列） */
+    void addPitchPatternButtons(LinearLayout form, final boolean start) {
+        TextView sub = label(start
+            ? L("開始パターン（しゃくり）", "Start patterns")
+            : L("終了パターン（フォール）", "End patterns"));
+        sub.setTextSize(13);
+        sub.setTypeface(Typeface.DEFAULT_BOLD);
+        sub.setPadding(0, dp(6), 0, dp(2));
+        form.addView(sub);
+        String[] names = start
+            ? new String[]{L("下からしゃくり上げ", "Scoop up"),
+                L("上から落とし込み", "Drop in"),
+                L("深いしゃくり", "Deep scoop"),
+                L("軽いしゃくり", "Light scoop"),
+                L("沈んでから上がる", "Dip then rise")}
+            : new String[]{L("下へフォール", "Fall down"),
+                L("上へ跳ね上げ", "Jump up"),
+                L("深いフォール", "Deep fall"),
+                L("軽いフォール", "Light fall"),
+                L("上がってから落とす", "Rise then fall")};
+        LinearLayout rowL = null;
+        for (int i = 0; i < names.length; i++) {
+            if (i % 2 == 0) {
+                rowL = new LinearLayout(this);
+                rowL.setOrientation(LinearLayout.HORIZONTAL);
+                form.addView(rowL);
+            }
+            final int index = i;
+            Button b = btn(names[i], new View.OnClickListener() {
+                public void onClick(View v) {
+                    applyPitchPattern(start, index);
+                }
+            });
+            b.setTextSize(13);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, dp(52), 1f);
+            lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+            rowL.addView(b, lp);
+        }
+    }
+
+    /** ピッチパターンを選択中（複数選択含む）または全ノートへ適用。Undo1回分。 */
+    void applyPitchPattern(boolean start, int index) {
+        List<Note> targets = new ArrayList<Note>();
+        if (pitchPatternAll) targets.addAll(notes);
+        else if (!multiSelection.isEmpty()) targets.addAll(multiSelection);
+        else if (selected != null) targets.add(selected);
+        if (targets.isEmpty()) { setStatus(Strings.noNotes); return; }
+        pushHistory();
+        for (Note n : targets) {
+            List<PitchCurve.BendPoint> next = start
+                ? PitchPatterns.applyStart(n.bend, index, n.len)
+                : PitchPatterns.applyEnd(n.bend, index, n.len);
+            n.bend.clear();
+            n.bend.addAll(next);
+        }
+        dirty = true;
+        scheduleAutosave();
+        if (roll != null) roll.invalidate();
+        if (bendLane != null) bendLane.invalidate();
+        setStatus(L("ピッチパターンを適用しました（", "Pitch pattern applied (")
+            + targets.size() + L("ノート）", " notes)"));
     }
 
     void refreshPropertyPanel() {
