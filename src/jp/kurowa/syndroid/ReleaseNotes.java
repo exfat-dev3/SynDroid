@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 19;
-    public static final String VERSION_NAME = "1.3.1";
+    public static final int VERSION_CODE = 20;
+    public static final String VERSION_NAME = "1.3.2";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("1.3.2",
+            "・UI整理: 横画面でピアノロールが主役になるレイアウトに（上部1段統合、トラック＋パート帯を薄く統合、ツールは右側の浮遊縦ボタン列）\n・右プロパティパネルはデフォルト閉じのオーバーレイドロワーに、下部編集行はノート選択時のみ表示、ステータスは1行に\n・表現レーンは高さを抑えて折りたたみ可能に\n・ピアノロールの最小行高を保証（横画面で潰れない）\n・生成り（ベージュ基調＋青ノート）テーマを追加、歌詞ラベルをノート上に読みやすく表示",
+            "• UI cleanup: the piano roll now dominates in landscape (single top bar, slim track+parts strip, floating vertical tool buttons on the right)\n• Property panel is now a closed-by-default overlay drawer; the bottom edit row appears only when a note is selected; one-line status\n• Shorter, collapsible expression lane\n• Minimum piano-roll row height so it never crushes in landscape\n• New beige theme with blue notes; lyric labels drawn readably above notes"));
         list.add(new Entry("1.3.1",
             "・UI修正: 右ノートプロパティパネルの入力欄・スライダーが見えるように（枠・背景・ヒント表示、未選択時も項目が分かる見た目、幅280dp・行間を詰めて密度アップ）\n・下部の歌詞/フラグ入力欄の重なりを修正\n・Undo/Redoボタンを文字ラベル表示に（記号が表示されない環境対策）\n・パート帯に小節番号と空状態の案内を表示\n・左鍵盤の音名ラベルとベンドレーン目盛りの切れを修正、全体の行間・ボタン高さを調整",
             "• UI fixes: note-property panel inputs/sliders are now visible (borders, backgrounds, hints, readable unselected state, 280dp width, tighter rows)\n• Fixed overlapping lyric/flags fields in the bottom bar\n• Undo/Redo buttons now use text labels (glyphs were missing on some devices)\n• Parts strip shows bar numbers and an empty-state hint\n• Fixed clipped keyboard note names and bend-lane scale labels; tightened spacing overall"));

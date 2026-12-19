@@ -227,6 +227,9 @@ public class NoteEditActivity extends Activity {
     boolean trackMuted = false, trackSolo = false;
     double trackVolume = 1.0;
     boolean propertyPanelOpen = false;
+    boolean laneOpen = true;
+    View drawerScrim;
+    HorizontalScrollView editScroll;
     int laneMode = 1;          // 0=DYN 1=PITD 2=VEL
     LinearLayout propertyPanel;
     TextView trackNameLabel;
@@ -570,9 +573,9 @@ public class NoteEditActivity extends Activity {
         Button b = new Button(this); b.setText(text); b.setOnClickListener(l);
         b.setAllCaps(false);
         b.setTextSize(14);
-        b.setMinHeight(dp(40));
-        b.setMinimumHeight(dp(40));
-        b.setPadding(dp(10), dp(4), dp(10), dp(4));
+        b.setMinHeight(dp(36));
+        b.setMinimumHeight(dp(36));
+        b.setPadding(dp(8), dp(2), dp(8), dp(2));
         return b;
     }
     LinearLayout row(View... views) {
@@ -600,7 +603,7 @@ public class NoteEditActivity extends Activity {
         input.setHintTextColor(darkTheme() ? 0xFFBDBDBD : 0xFF9E9E9E);
         input.setTextSize(14);
         input.setSingleLine(true);
-        input.setMinHeight(dp(38));
+        input.setMinHeight(dp(34));
         input.setPadding(dp(8), dp(4), dp(8), dp(4));
     }
 
@@ -617,7 +620,7 @@ public class NoteEditActivity extends Activity {
         if (getTheme().resolveAttribute(
                 android.R.attr.selectableItemBackground, tv, true))
             v.setBackgroundResource(tv.resourceId);
-        v.setPadding(dp(10), dp(10), dp(10), dp(10));
+        v.setPadding(dp(8), dp(6), dp(8), dp(6));
         v.setOnClickListener(new View.OnClickListener() {
             public void onClick(View anchor) { showMenu(index, anchor); }
         });
@@ -640,6 +643,7 @@ public class NoteEditActivity extends Activity {
         fx.master = p.getFloat("fxMaster", 1);
         fx.breath = p.getBoolean("fxBreath", false);
         themeIndex = p.getInt("themeIndex", 0);
+        laneOpen = p.getBoolean("laneOpen", true);
         noteColorTheme = p.getInt("noteColorTheme", 0);
         showBarNumbers = p.getBoolean("showBarNumbers", true);
         showNoteNames = p.getBoolean("showNoteNames", true);
@@ -702,16 +706,18 @@ public class NoteEditActivity extends Activity {
     int themeMenuColor() {
         // OpenUtau風: 明るいグレー基調＋ピンク差し色 / 従来: 紫
         return darkTheme() ? 0xFF212121
-            : themeIndex == 2 ? 0xFF6200EE : 0xFFEEEEEE;
+            : themeIndex == 2 ? 0xFF6200EE
+            : themeIndex == 4 ? 0xFFFAF3E8 : 0xFFEEEEEE;
     }
     int themeMenuTextColor() {
         return darkTheme() || themeIndex == 2 ? 0xFFFFFFFF : 0xFF333333;
     }
     int themeBarColor() {
         return darkTheme() ? 0xFF303030
-            : themeIndex == 2 ? 0xFFF3E5F5 : 0xFFF5F5F5;
+            : themeIndex == 2 ? 0xFFF3E5F5
+            : themeIndex == 4 ? 0xFFF3E9D8 : 0xFFF5F5F5;
     }
-    int themeAccentColor() { return 0xFFE91E63; }
+    int themeAccentColor() { return themeIndex == 4 ? 0xFF1E88E5 : 0xFFE91E63; }
     boolean fxActive() {
         return fx.anyStereo() || fx.fadeInSec > 0 || fx.fadeOutSec > 0
             || fx.normalize || fx.eqLow != 1 || fx.eqHigh != 1
@@ -738,31 +744,13 @@ public class NoteEditActivity extends Activity {
     void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(themeBarColor());
 
-        // 1段目: 紫メニューバー（LineSynth風）
-        LinearLayout menuBar = new LinearLayout(this);
-        menuBar.setOrientation(LinearLayout.HORIZONTAL);
-        menuBar.setGravity(Gravity.CENTER_VERTICAL);
-        menuBar.setBackgroundColor(themeMenuColor());
-        TextView logo = new TextView(this);
-        logo.setText("SynDroid"); logo.setTextColor(themeMenuTextColor());
-        logo.setTextSize(18); logo.setTypeface(Typeface.DEFAULT_BOLD);
-        logo.setPadding(dp(12), dp(8), dp(6), dp(8));
-        menuBar.addView(logo);
-        String[] menus = {Strings.file, Strings.edit, Strings.project,
-            Strings.tools, Strings.help, Strings.settings};
-        for (int i = 0; i < menus.length; i++) menuBar.addView(menuLabel(menus[i], i));
-        HorizontalScrollView menuScroll = new HorizontalScrollView(this);
-        menuScroll.setBackgroundColor(themeMenuColor());
-        menuScroll.setHorizontalScrollBarEnabled(false);
-        menuScroll.addView(menuBar);
-        root.addView(menuScroll);
-
-        // 2段目: トランスポート
+        // ===== 1段目: メニュー＋トランスポート統合バー（コンパクト） =====
         bpmField = new EditText(this); bpmField.setText("120");
         styleInput(bpmField);
         bpmField.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        bpmField.setWidth(dp(64)); bpmField.setTextSize(15);
+        bpmField.setWidth(dp(56)); bpmField.setTextSize(14);
         bpmField.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             public void onFocusChange(View v, boolean hasFocus) {
                 if (!hasFocus) {
@@ -783,9 +771,9 @@ public class NoteEditActivity extends Activity {
         playButton = btn(Strings.play, new View.OnClickListener() {
             public void onClick(View v) { if (playing) stopPlay(); else startPlay(); }
         });
-        playButton.setTextColor(0xFFFFFFFF); playButton.setTextSize(16);
-        playButton.setBackground(roundBg(0xFFE91E63, 24));
-        playButton.setPadding(dp(20), dp(6), dp(20), dp(6));
+        playButton.setTextColor(0xFFFFFFFF); playButton.setTextSize(15);
+        playButton.setBackground(roundBg(themeAccentColor(), 20));
+        playButton.setPadding(dp(16), dp(4), dp(16), dp(4));
         loopButton = btn(Strings.loop, new View.OnClickListener() {
             public void onClick(View v) { loop = !loop; updateLoopButton(); }
         });
@@ -808,7 +796,7 @@ public class NoteEditActivity extends Activity {
             });
         speedButton.setContentDescription(Strings.playSpeed);
         timeLabel = label("00:00.000");
-        timeLabel.setTypeface(Typeface.MONOSPACE); timeLabel.setTextSize(16);
+        timeLabel.setTypeface(Typeface.MONOSPACE); timeLabel.setTextSize(14);
         undoButton = btn(Strings.undo, new View.OnClickListener() {
             public void onClick(View v) { doUndo(); }
         });
@@ -817,36 +805,62 @@ public class NoteEditActivity extends Activity {
             public void onClick(View v) { doRedo(); }
         });
         redoButton.setContentDescription(Strings.redo);
-        LinearLayout transport = row(barButton, label(" BPM"), bpmField,
-            btn("|◀", new View.OnClickListener() {
-                public void onClick(View v) { seekToStart(); }
-            }),
-            playButton, loopButton, metronomeButton, speedButton,
-            timeLabel, undoButton, redoButton);
-        transport.setBackgroundColor(darkTheme() ? 0xFF424242 : 0xFFFFFFFF);
-        transport.setPadding(dp(6), dp(4), dp(6), dp(4));
-        HorizontalScrollView transportScroll = new HorizontalScrollView(this);
-        transportScroll.setHorizontalScrollBarEnabled(false);
-        transportScroll.addView(transport);
-        root.addView(transportScroll);
-        // トラックヘッダー＋パート帯（OpenUtau風）
-        LinearLayout trackHeader = new LinearLayout(this);
-        trackHeader.setOrientation(LinearLayout.HORIZONTAL);
-        trackHeader.setGravity(Gravity.CENTER_VERTICAL);
-        trackHeader.setBackgroundColor(themeBarColor());
-        trackHeader.setPadding(dp(8), dp(4), dp(8), dp(4));
+
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackgroundColor(themeMenuColor());
+        topBar.setPadding(dp(4), dp(2), dp(4), dp(2));
+        TextView logo = new TextView(this);
+        logo.setText("SynDroid"); logo.setTextColor(themeMenuTextColor());
+        logo.setTextSize(16); logo.setTypeface(Typeface.DEFAULT_BOLD);
+        logo.setPadding(dp(8), dp(4), dp(2), dp(4));
+        topBar.addView(logo);
+        String[] menus = {Strings.file, Strings.edit, Strings.project,
+            Strings.tools, Strings.help, Strings.settings};
+        for (int i = 0; i < menus.length; i++) topBar.addView(menuLabel(menus[i], i));
+        TextView divider = label("│");
+        divider.setTextColor(themeMenuTextColor());
+        topBar.addView(divider);
+        topBar.addView(barButton);
+        topBar.addView(label(" BPM"));
+        topBar.addView(bpmField);
+        topBar.addView(btn("|◀", new View.OnClickListener() {
+            public void onClick(View v) { seekToStart(); }
+        }));
+        topBar.addView(playButton);
+        topBar.addView(loopButton);
+        topBar.addView(metronomeButton);
+        topBar.addView(speedButton);
+        topBar.addView(timeLabel);
+        topBar.addView(undoButton);
+        topBar.addView(redoButton);
+        HorizontalScrollView topScroll = new HorizontalScrollView(this);
+        topScroll.setBackgroundColor(themeMenuColor());
+        topScroll.setHorizontalScrollBarEnabled(false);
+        topScroll.addView(topBar);
+        root.addView(topScroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+
+        // ===== 2段目: トラック＋パート帯を1段に統合（薄く） =====
+        LinearLayout trackRow = new LinearLayout(this);
+        trackRow.setOrientation(LinearLayout.HORIZONTAL);
+        trackRow.setGravity(Gravity.CENTER_VERTICAL);
+        trackRow.setBackgroundColor(themeBarColor());
+        trackRow.setPadding(dp(6), dp(1), dp(6), dp(1));
         TextView singerIcon = label("♪");
-        singerIcon.setTextSize(20);
+        singerIcon.setTextSize(16);
         singerIcon.setTextColor(0xFFFFFFFF);
         singerIcon.setGravity(Gravity.CENTER);
-        singerIcon.setBackground(roundBg(themeAccentColor(), 18));
-        singerIcon.setWidth(dp(36)); singerIcon.setHeight(dp(36));
-        trackHeader.addView(singerIcon);
+        singerIcon.setBackground(roundBg(themeAccentColor(), 14));
+        singerIcon.setWidth(dp(28)); singerIcon.setHeight(dp(28));
+        trackRow.addView(singerIcon);
         trackNameLabel = label(Strings.builtinSinger);
-        trackNameLabel.setTextSize(14);
+        trackNameLabel.setTextSize(13);
         trackNameLabel.setTypeface(Typeface.DEFAULT_BOLD);
-        trackNameLabel.setPadding(dp(8), 0, dp(8), 0);
-        trackHeader.addView(trackNameLabel);
+        trackNameLabel.setPadding(dp(6), 0, dp(6), 0);
+        trackNameLabel.setSingleLine(true);
+        trackRow.addView(trackNameLabel);
         final Button muteBtn = btn("M", new View.OnClickListener() {
             public void onClick(View v) {
                 trackMuted = !trackMuted;
@@ -856,7 +870,7 @@ public class NoteEditActivity extends Activity {
             }
         });
         muteBtn.setBackground(roundBg(trackMuted ? 0xFFE91E63 : 0xFFEEEEEE, 12));
-        trackHeader.addView(muteBtn);
+        trackRow.addView(muteBtn);
         final Button soloBtn = btn("S", new View.OnClickListener() {
             public void onClick(View v) {
                 trackSolo = !trackSolo;
@@ -866,12 +880,12 @@ public class NoteEditActivity extends Activity {
                 setStatus(L("ソロ", "Solo") + ": " + (trackSolo ? "ON" : "OFF"));
             }
         });
-        trackHeader.addView(soloBtn);
-        trackHeader.addView(label(L(" 音量 ", " Vol ")));
+        trackRow.addView(soloBtn);
         SeekBar volBar = new SeekBar(this);
         volBar.setMax(150);
         volBar.setProgress((int) Math.round(trackVolume * 100));
-        volBar.setLayoutParams(new LinearLayout.LayoutParams(dp(110),
+        volBar.setContentDescription(L("音量", "Volume"));
+        volBar.setLayoutParams(new LinearLayout.LayoutParams(dp(72),
             ViewGroup.LayoutParams.WRAP_CONTENT));
         volBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
@@ -880,25 +894,30 @@ public class NoteEditActivity extends Activity {
             public void onStartTrackingTouch(SeekBar sb) {}
             public void onStopTrackingTouch(SeekBar sb) { saveGodSettings(); }
         });
-        trackHeader.addView(volBar);
+        trackRow.addView(volBar);
+        partsView = new PartsView(this);
+        trackRow.addView(partsView, new LinearLayout.LayoutParams(
+            0, dp(34), 1f));
         Button panelBtn = btn(L("プロパティ", "Properties"),
             new View.OnClickListener() {
                 public void onClick(View v) {
                     setPropertyPanelOpen(!propertyPanelOpen);
                 }
             });
-        trackHeader.addView(panelBtn);
-        root.addView(trackHeader);
-        partsView = new PartsView(this);
-        root.addView(partsView, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(36)));
+        trackRow.addView(panelBtn);
+        root.addView(trackRow, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
 
-
-        // ツールバー（ノート/選択/ピッチペン/消しゴム）
-        LinearLayout toolBar = new LinearLayout(this);
-        toolBar.setOrientation(LinearLayout.HORIZONTAL);
-        toolBar.setBackgroundColor(themeBarColor());
-        toolBar.setPadding(dp(6), dp(2), dp(6), dp(2));
+        // ===== 中央: ピアノロール（主役）＋右浮遊ツール列 =====
+        roll = new RollView(this);
+        FrameLayout middle = new FrameLayout(this);
+        middle.addView(roll, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout toolColumn = new LinearLayout(this);
+        toolColumn.setOrientation(LinearLayout.VERTICAL);
+        toolColumn.setBackground(roundBg(darkTheme() ? 0xCC303030 : 0xCCFFFFFF, 16));
+        toolColumn.setPadding(dp(4), dp(4), dp(4), dp(4));
         String[] toolNames = {Strings.toolNote, Strings.toolSelect,
             Strings.toolPitchPen, Strings.toolEraser};
         for (int i = 0; i < 4; i++) {
@@ -906,17 +925,24 @@ public class NoteEditActivity extends Activity {
             toolButtons[i] = btn(toolNames[i], new View.OnClickListener() {
                 public void onClick(View v) { setTool(tool); }
             });
-            toolBar.addView(toolButtons[i]);
+            toolButtons[i].setTextSize(12);
+            toolButtons[i].setPadding(dp(6), dp(2), dp(6), dp(2));
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                dp(64), dp(40));
+            tp.setMargins(0, dp(2), 0, dp(2));
+            toolColumn.addView(toolButtons[i], tp);
         }
-        root.addView(toolBar);
+        FrameLayout.LayoutParams toolLp = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.END | Gravity.CENTER_VERTICAL);
+        toolLp.setMargins(0, 0, dp(6), 0);
+        middle.addView(toolColumn, toolLp);
+        root.addView(middle, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         updateToolButtons();
 
-        roll = new RollView(this);
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        root.addView(roll, rp);
-
-        // ピッチベンドレーン
+        // ===== 表現レーン（高さを抑え、折りたたみ可能） =====
         bendRangeButton = btn("±200cent", new View.OnClickListener() {
             public void onClick(View v) {
                 bendLane.rangeCents = bendLane.rangeCents == 200 ? 600
@@ -936,20 +962,35 @@ public class NoteEditActivity extends Activity {
             laneRow.addView(laneButtons[i]);
         }
         updateLaneButtons();
+        final Button laneToggle = btn("", null);
+        laneToggle.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                laneOpen = !laneOpen;
+                getSharedPreferences("syndroid", MODE_PRIVATE).edit()
+                    .putBoolean("laneOpen", laneOpen).apply();
+                applyLaneVisibility(laneToggle);
+            }
+        });
         LinearLayout bendHeader = row(laneRow, bendRangeButton,
             btn(Strings.bendReset, new View.OnClickListener() {
                 public void onClick(View v) { resetBend(); }
             }),
             btn(Strings.properties, new View.OnClickListener() {
                 public void onClick(View v) { showNoteProperties(); }
-            }));
+            }),
+            laneToggle);
         bendHeader.setBackgroundColor(themeBarColor());
-        root.addView(bendHeader);
+        HorizontalScrollView bendScroll = new HorizontalScrollView(this);
+        bendScroll.setHorizontalScrollBarEnabled(false);
+        bendScroll.addView(bendHeader);
+        root.addView(bendScroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
         bendLane = new BendLaneView(this);
         root.addView(bendLane, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(84)));
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(60)));
+        applyLaneVisibility(laneToggle);
 
-        // 編集行（スクロール・歌詞・フラグ・長さ・削除）
+        // ===== 編集行（ノート選択時のみ表示） =====
         lyricField = new EditText(this); lyricField.setHint(Strings.lyricHint);
         styleInput(lyricField);
         lyricField.setLayoutParams(new LinearLayout.LayoutParams(dp(130),
@@ -979,38 +1020,61 @@ public class NoteEditActivity extends Activity {
                     roll.invalidate(); bendLane.invalidate(); } } }),
             btn(Strings.deleteNote, new View.OnClickListener() { public void onClick(View v) { deleteSelected(); } })
         );
-        HorizontalScrollView editScroll = new HorizontalScrollView(this);
+        editScroll = new HorizontalScrollView(this);
         editScroll.setHorizontalScrollBarEnabled(false);
         editScroll.addView(editRow);
-        root.addView(editScroll);
+        editScroll.setVisibility(selected != null ? View.VISIBLE : View.GONE);
+        root.addView(editScroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
 
-        bankLabel = label(Strings.bankBuiltin); bankLabel.setTextSize(12);
-        songInfoLabel = label(""); songInfoLabel.setTextSize(12);
-        songInfoLabel.setTextColor(0xFF6A1B9A);
-        status = label(""); status.setTextSize(12);
-        LinearLayout info = new LinearLayout(this);
-        info.setOrientation(LinearLayout.VERTICAL);
-        info.setPadding(dp(8), 0, dp(8), dp(4));
-        info.addView(bankLabel); info.addView(songInfoLabel);
-        info.addView(status);
-        root.addView(info);
-        // 右プロパティパネル（ネイティブ部品、開閉可能）
-        LinearLayout outer = new LinearLayout(this);
-        outer.setOrientation(LinearLayout.HORIZONTAL);
-        outer.addView(root, new LinearLayout.LayoutParams(
-            0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        // ===== ステータス1行 =====
+        bankLabel = label(Strings.bankBuiltin); bankLabel.setTextSize(11);
+        bankLabel.setSingleLine(true);
+        songInfoLabel = label(""); songInfoLabel.setTextSize(11);
+        songInfoLabel.setSingleLine(true);
+        songInfoLabel.setTextColor(themeAccentColor());
+        status = label(""); status.setTextSize(11);
+        status.setSingleLine(true);
+        LinearLayout info = row(bankLabel, label("  "), songInfoLabel,
+            label("  "), status);
+        info.setPadding(dp(8), dp(1), dp(8), dp(2));
+        HorizontalScrollView infoScroll = new HorizontalScrollView(this);
+        infoScroll.setHorizontalScrollBarEnabled(false);
+        infoScroll.addView(info);
+        root.addView(infoScroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(22)));
+
+        // ===== 右プロパティパネル（オーバーレイドロワー、デフォルト閉じ） =====
+        FrameLayout outer = new FrameLayout(this);
+        outer.addView(root, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT));
+        drawerScrim = new View(this);
+        drawerScrim.setBackgroundColor(0x66000000);
+        drawerScrim.setVisibility(View.GONE);
+        drawerScrim.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { setPropertyPanelOpen(false); }
+        });
+        outer.addView(drawerScrim, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT));
         propertyPanel = buildPropertyPanel();
-        int screenWidthDp = (int) (getResources().getDisplayMetrics().widthPixels
-            / getResources().getDisplayMetrics().density);
-        propertyPanelOpen = screenWidthDp >= 700;
-        propertyPanel.setVisibility(propertyPanelOpen
-            ? View.VISIBLE : View.GONE);
-        outer.addView(propertyPanel, new LinearLayout.LayoutParams(
-            dp(280), ViewGroup.LayoutParams.MATCH_PARENT));
+        propertyPanelOpen = false;
+        propertyPanel.setVisibility(View.GONE);
+        propertyPanel.setElevation(dp(8));
+        FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
+            dp(280), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END);
+        outer.addView(propertyPanel, panelLp);
         setContentView(outer);
         syncFields();
         updateUndoButtons();
         updateSongInfo();
+    }
+    void applyLaneVisibility(Button toggle) {
+        if (bendLane != null)
+            bendLane.setVisibility(laneOpen ? View.VISIBLE : View.GONE);
+        if (toggle != null)
+            toggle.setText(L("レーン", "Lane") + (laneOpen ? " ▼" : " ▲"));
     }
     void setMetronome(boolean on) {
         metronomeOn = on;
@@ -1047,7 +1111,7 @@ public class NoteEditActivity extends Activity {
         for (int i = 0; i < toolButtons.length; i++) {
             if (toolButtons[i] == null) continue;
             boolean active = i == currentTool;
-            toolButtons[i].setBackground(roundBg(active ? 0xFF6200EE : 0xFFEEEEEE, 14));
+            toolButtons[i].setBackground(roundBg(active ? themeAccentColor() : 0xFFEEEEEE, 14));
             toolButtons[i].setTextColor(active ? 0xFFFFFFFF : 0xFF444444);
         }
     }
@@ -1318,7 +1382,8 @@ public class NoteEditActivity extends Activity {
             SubMenu themeSub = disp.addSubMenu(L("テーマ", "Theme"));
             String[] themeNames = {L("OpenUtau風", "OpenUtau style"),
                 L("ダーク", "Dark"), L("従来（紫）", "Legacy (Purple)"),
-                L("システム追従", "Follow system")};
+                L("システム追従", "Follow system"),
+                L("生成り（青ノート）", "Beige (Blue notes)")};
             for (int i = 0; i < themeNames.length; i++)
                 themeSub.add(0, 2200 + i, i, themeNames[i]
                     + (themeIndex == i ? " ✓" : ""));
@@ -1965,6 +2030,9 @@ public class NoteEditActivity extends Activity {
         runOnUiThread(new Runnable() { public void run() { if (status != null) status.setText(s); } });
     }
     void syncFields() {
+        if (editScroll != null)
+            editScroll.setVisibility(selected != null
+                ? View.VISIBLE : View.GONE);
         updateSongInfo();
         refreshPropertyPanel();
         if (partsView != null) partsView.invalidate();
@@ -2474,11 +2542,11 @@ public class NoteEditActivity extends Activity {
         double lastEraseBeat, lastEraseMidi;
         RollView(Context c) { super(c); }
         float kbW() { return dp(64); }
-        float rulerH() { return dp(40); }
+        float rulerH() { return dp(28); }
         float cellW() { return (getWidth() - kbW()) / BEATS * (float)zoomX; }
-        float cellH() { return (getHeight() - rulerH()) / ROWS * (float)zoomY; }
+        float cellH() { return Math.max(dp(17), (getHeight() - rulerH()) / ROWS) * (float)zoomY; }
         double visibleBeats() { return BEATS / zoomX; }
-        double visibleRows() { return ROWS / zoomY; }
+        double visibleRows() { return Math.max(1, (getHeight() - rulerH()) / cellH()); }
         /** ピンチ中心を固定してズーム（中心下の拍・音程が画面上で動かない） */
         void applyPinch(float focusX, float focusY, double factorX, double factorY) {
             float oldCW = cellW(), oldCH = cellH();
@@ -2521,7 +2589,8 @@ public class NoteEditActivity extends Activity {
         @Override protected void onDraw(Canvas cv) {
             float cw = cellW(), ch = cellH(), rh = rulerH(), kb = kbW();
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(darkTheme() ? 0xFF212121 : 0xFFFFFFFF);
+            paint.setColor(darkTheme() ? 0xFF212121
+                : themeIndex == 4 ? 0xFFFFFBF2 : 0xFFFFFFFF);
             cv.drawRect(0, 0, getWidth(), getHeight(), paint);
             int mTop = (int)Math.ceil(topMidi);
             // ロール本体の行
@@ -2578,8 +2647,16 @@ public class NoteEditActivity extends Activity {
                     : n == selected ? 0xFFFF8A3D : baseColor);
                 RectF rect = new RectF(x + 1, y + 1, x + w - 1, y + ch - 1);
                 cv.drawRoundRect(rect, 6, 6, paint);
-                paint.setColor(0xFFFFFFFF); paint.setTextSize((float)(Math.min(dp(16), ch * 0.7f) * lyricTextScale));
-                cv.drawText(n.lyric, x + 6, y + ch * 0.78f, paint);
+                paint.setTextSize((float)(Math.max(dp(11), Math.min(dp(15), ch * 0.85f)) * lyricTextScale));
+                paint.setTypeface(Typeface.DEFAULT_BOLD);
+                if (y - rh > dp(14)) {
+                    paint.setColor(darkTheme() ? 0xFFFFFFFF : 0xFF263238);
+                    cv.drawText(n.lyric, x + dp(3), y - dp(2), paint);
+                } else {
+                    paint.setColor(0xFFFFFFFF);
+                    cv.drawText(n.lyric, x + 6, y + ch * 0.78f, paint);
+                }
+                paint.setTypeface(Typeface.DEFAULT);
                 // ハンドル（右端グリップ）
                 float hx = x + w - dp(8);
                 paint.setColor(n == resizeNote ? 0xFFE91E63 : 0x66000000);
@@ -2618,7 +2695,7 @@ public class NoteEditActivity extends Activity {
                         portMs = Double.isNaN(n.portamentoMs)
                             ? portamentoMs : n.portamentoMs;
                     }
-                    paint.setColor(n == selected ? 0xFFE91E63 : 0xFF7B1FA2);
+                    paint.setColor(n == selected ? 0xFFE91E63 : 0xFF1565C0);
                     Path path = new Path();
                     int steps = Math.max(16, (int) (n.len * 48));
                     for (int i = 0; i <= steps; i++) {
@@ -2657,13 +2734,15 @@ public class NoteEditActivity extends Activity {
             }
             // ピアノ鍵盤（左列、OpenUtau風ピンク）
             paint.setColor(darkTheme() ? 0xFF424242
-                : themeIndex == 2 ? 0xFFFFFFFF : 0xFFFFF0F5);
+                : themeIndex == 2 ? 0xFFFFFFFF
+                : themeIndex == 4 ? 0xFFF7EEDD : 0xFFFFF0F5);
             cv.drawRect(0, rh, kb, getHeight(), paint);
             for (int m = mTop; m > topMidi - visibleRows() - 1; m--) {
                 float y = yForMidi(m);
                 if (y + ch < rh || y > getHeight()) continue;
                 if (UiMath.isBlackKey(m)) {
-                    paint.setColor(themeIndex == 2 ? 0xFF333333 : 0xFFF48FB1);
+                    paint.setColor(themeIndex == 2 ? 0xFF333333
+                        : themeIndex == 4 ? 0xFF8D7B68 : 0xFFF48FB1);
                     cv.drawRect(0, y, kb * 0.62f, y + ch, paint);
                 } else {
                     paint.setColor(0xFFBBBBBB); paint.setStrokeWidth(1);
@@ -2683,9 +2762,9 @@ public class NoteEditActivity extends Activity {
             cv.drawLine(kb, rh, kb, getHeight(), paint);
             // ルーラー（小節番号、太め帯）
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xFFF3E5F5);
+            paint.setColor(themeIndex == 4 ? 0xFFF3E9D8 : 0xFFF3E5F5);
             cv.drawRect(0, 0, getWidth(), rh, paint);
-            paint.setColor(0xFFE1BEE7);
+            paint.setColor(themeIndex == 4 ? 0xFFEADFC8 : 0xFFE1BEE7);
             cv.drawRect(0, 0, kb, rh, paint);
             paint.setTextSize(dp(12));
             for (int b = bStart; b <= beatOffset + visibleBeats(); b++) {
@@ -4677,6 +4756,8 @@ public class NoteEditActivity extends Activity {
     void setPropertyPanelOpen(boolean open) {
         propertyPanelOpen = open;
         if (propertyPanel == null) return;
+        if (drawerScrim != null)
+            drawerScrim.setVisibility(open ? View.VISIBLE : View.GONE);
         if (open) {
             propertyPanel.setVisibility(View.VISIBLE);
             propertyPanel.setTranslationX(dp(280));
