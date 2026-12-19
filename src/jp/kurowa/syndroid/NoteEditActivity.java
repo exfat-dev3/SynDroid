@@ -130,16 +130,26 @@ public class NoteEditActivity extends Activity {
         }
         int minBuf = AudioTrack.getMinBufferSize(sr,
             AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-        final AudioTrack tr = new AudioTrack(AudioManager.STREAM_MUSIC, sr,
+        AudioTrack tr = new AudioTrack(AudioManager.STREAM_MUSIC, sr,
             AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT,
             Math.max(minBuf, buf.length * 2), AudioTrack.MODE_STATIC);
+        if (tr.getState() != AudioTrack.STATE_INITIALIZED) {
+            tr.release();
+            tr = new AudioTrack(AudioManager.STREAM_MUSIC, sr,
+                AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                Math.max(minBuf * 4, buf.length * 4), AudioTrack.MODE_STATIC);
+            if (tr.getState() != AudioTrack.STATE_INITIALIZED) {
+                tr.release(); return;
+            }
+        }
         tr.write(buf, 0, buf.length);
         previewTrack = tr;
+        final AudioTrack ftr = tr;
         final int gen = ++previewGen;
         tr.play();
         handler.postDelayed(new Runnable() {
             public void run() {
-                if (gen == previewGen && previewTrack == tr) stopPreview();
+                if (gen == previewGen && previewTrack == ftr) stopPreview();
             }
         }, 700);
     }
@@ -171,7 +181,7 @@ public class NoteEditActivity extends Activity {
         // ドラッグ中でも壊れないよう、表示だけ再レイアウト・再描画する。
         if (roll != null) { roll.requestLayout(); roll.invalidate(); }
         if (bendLane != null) bendLane.invalidate();
-        if (partsView != null) partsView.invalidate();
+        if (roll != null) roll.invalidate();
     }
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
@@ -239,7 +249,7 @@ public class NoteEditActivity extends Activity {
         updateTimeLabel(); updateSongInfo(); updateUndoButtons();
         if (roll != null) roll.invalidate();
         if (bendLane != null) bendLane.invalidate();
-        if (partsView != null) partsView.invalidate();
+        if (roll != null) roll.invalidate();
         if (dirty) scheduleAutosave();
     }
     @Override protected void onPause() {
@@ -307,7 +317,6 @@ public class NoteEditActivity extends Activity {
     double trackVolume = 1.0;
     boolean propertyPanelOpen = false;
     boolean laneOpen = true;
-    int partsHeightDp = 56;   // パート画面の高さ（ハンドルで変更、保存）
     int laneHeightDp = 60;    // 表現レーンの高さ（ハンドルで変更、保存）
     LinearLayout trackRowView;
     View laneHandleView;
@@ -316,7 +325,9 @@ public class NoteEditActivity extends Activity {
     int laneMode = 1;          // 0=DYN 1=PITD 2=VEL
     LinearLayout propertyPanel;
     TextView trackNameLabel;
-    PartsView partsView;
+    LinearLayout editPage, morePage;
+    final Button[] tabButtons = new Button[3];
+    int currentTab = 0; // 0=ノート編集 1=ノートプロパティ 2=その他
     // プロパティパネルの部品
     EditText propLyric, propMidi, propDetune, propPortamento, propIntensity,
         propVelocity, propModulation;
@@ -731,7 +742,6 @@ public class NoteEditActivity extends Activity {
         fx.breath = p.getBoolean("fxBreath", false);
         themeIndex = p.getInt("themeIndex", 0);
         laneOpen = p.getBoolean("laneOpen", true);
-        partsHeightDp = Math.max(28, Math.min(240, p.getInt("partsHeightDp", 56)));
         laneHeightDp = Math.max(32, Math.min(200, p.getInt("laneHeightDp", 60)));
         noteColorTheme = p.getInt("noteColorTheme", 0);
         showBarNumbers = p.getBoolean("showBarNumbers", true);
@@ -742,6 +752,9 @@ public class NoteEditActivity extends Activity {
         headCenter = p.getBoolean("headCenter", false);
         trackMuted = p.getBoolean("trackMuted", false);
         trackVolume = p.getFloat("trackVolume", 1.0f);
+        if (Double.isNaN(trackVolume) || trackVolume < 0) trackVolume = 1.0;
+        if (trackVolume > 1.5) trackVolume = 1.5;
+        fx.sanitize(); // 異常な0/NaNで無音にならないようデフォルトへ
         laneMode = p.getInt("laneMode", 1);
         applyDisplaySettings();
     }
@@ -772,7 +785,6 @@ public class NoteEditActivity extends Activity {
             .putBoolean("trackMuted", trackMuted)
             .putFloat("trackVolume", (float) trackVolume)
             .putInt("laneMode", laneMode)
-            .putInt("partsHeightDp", partsHeightDp)
             .putInt("laneHeightDp", laneHeightDp)
             .apply();
     }
@@ -986,21 +998,23 @@ public class NoteEditActivity extends Activity {
             public void onStopTrackingTouch(SeekBar sb) { saveGodSettings(); }
         });
         trackRow.addView(volBar);
-        partsView = new PartsView(this);
-        trackRow.addView(partsView, new LinearLayout.LayoutParams(
+        View spacer = new View(this);
+        trackRow.addView(spacer, new LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         Button panelBtn = btn(L("プロパティ", "Properties"),
             new View.OnClickListener() {
-                public void onClick(View v) {
-                    setPropertyPanelOpen(!propertyPanelOpen);
-                }
+                public void onClick(View v) { selectTab(1); }
             });
         trackRow.addView(panelBtn);
         trackRowView = trackRow;
         root.addView(trackRow, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(partsHeightDp)));
-        root.addView(makeResizeHandle(true), new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(18)));
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+
+        // ===== タブページ: ノート編集（ロール＋レーン＋編集行） =====
+        editPage = new LinearLayout(this);
+        editPage.setOrientation(LinearLayout.VERTICAL);
+        root.addView(editPage, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // ===== 中央: ピアノロール（主役）＋右浮遊ツール列 =====
         roll = new RollView(this);
@@ -1032,7 +1046,7 @@ public class NoteEditActivity extends Activity {
             Gravity.END | Gravity.CENTER_VERTICAL);
         toolLp.setMargins(0, 0, dp(6), 0);
         middle.addView(toolColumn, toolLp);
-        root.addView(middle, new LinearLayout.LayoutParams(
+        editPage.addView(middle, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         updateToolButtons();
 
@@ -1077,13 +1091,13 @@ public class NoteEditActivity extends Activity {
         HorizontalScrollView bendScroll = new HorizontalScrollView(this);
         bendScroll.setHorizontalScrollBarEnabled(false);
         bendScroll.addView(bendHeader);
-        root.addView(bendScroll, new LinearLayout.LayoutParams(
+        editPage.addView(bendScroll, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
         laneHandleView = makeResizeHandle(false);
-        root.addView(laneHandleView, new LinearLayout.LayoutParams(
+        editPage.addView(laneHandleView, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(16)));
         bendLane = new BendLaneView(this);
-        root.addView(bendLane, new LinearLayout.LayoutParams(
+        editPage.addView(bendLane, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(laneHeightDp)));
         applyLaneVisibility(laneToggle);
 
@@ -1121,7 +1135,7 @@ public class NoteEditActivity extends Activity {
         editScroll.setHorizontalScrollBarEnabled(false);
         editScroll.addView(editRow);
         editScroll.setVisibility(selected != null ? View.VISIBLE : View.GONE);
-        root.addView(editScroll, new LinearLayout.LayoutParams(
+        editPage.addView(editScroll, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
 
         // ===== ステータス1行 =====
@@ -1141,33 +1155,45 @@ public class NoteEditActivity extends Activity {
         root.addView(infoScroll, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(22)));
 
-        // ===== 右プロパティパネル（オーバーレイドロワー、デフォルト閉じ） =====
-        FrameLayout outer = new FrameLayout(this);
-        outer.addView(root, new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT));
-        drawerScrim = new View(this);
-        drawerScrim.setBackgroundColor(0x66000000);
-        drawerScrim.setVisibility(View.GONE);
-        drawerScrim.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { setPropertyPanelOpen(false); }
-        });
-        outer.addView(drawerScrim, new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT));
+        // ===== タブページ: ノートプロパティ / その他 =====
         propertyPanel = buildPropertyPanel();
-        propertyPanelOpen = false;
         propertyPanel.setVisibility(View.GONE);
-        propertyPanel.setElevation(dp(8));
-        FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
-            dp(280), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END);
-        outer.addView(propertyPanel, panelLp);
-        setContentView(outer);
+        root.addView(propertyPanel, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        morePage = buildMorePage();
+        morePage.setVisibility(View.GONE);
+        root.addView(morePage, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // ===== 下部タブバー =====
+        LinearLayout tabBar = new LinearLayout(this);
+        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        tabBar.setBackgroundColor(themeMenuColor());
+        tabBar.setPadding(dp(4), dp(3), dp(4), dp(3));
+        String[] tabNames = {L("ノート編集", "Note Edit"),
+            L("ノートプロパティ", "Note Properties"),
+            L("その他", "More")};
+        for (int i = 0; i < 3; i++) {
+            final int tab = i;
+            tabButtons[i] = btn(tabNames[i], new View.OnClickListener() {
+                public void onClick(View v) { selectTab(tab); }
+            });
+            tabButtons[i].setTextSize(13);
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                0, dp(44), 1f);
+            tp.setMargins(dp(2), 0, dp(2), 0);
+            tabBar.addView(tabButtons[i], tp);
+        }
+        root.addView(tabBar, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(root);
+        selectTab(0);
         syncFields();
         updateUndoButtons();
         updateSongInfo();
     }
-    /** パート画面/レーン境界のドラッグハンドル（中央≡ピル、ダブルタップで標準高さ） */
+    /** レーン境界のドラッグハンドル（中央≡ピル、ダブルタップで標準高さ） */
     View makeResizeHandle(final boolean parts) {
         TextView handle = new TextView(this);
         handle.setText("≡");
@@ -1175,9 +1201,7 @@ public class NoteEditActivity extends Activity {
         handle.setGravity(Gravity.CENTER);
         handle.setTextColor(darkTheme() ? 0xFFBDBDBD : 0xFF757575);
         handle.setBackgroundColor(themeBarColor());
-        handle.setContentDescription(parts
-            ? L("パート画面の高さを変更", "Resize parts view")
-            : L("レーンの高さを変更", "Resize lane"));
+        handle.setContentDescription(L("レーンの高さを変更", "Resize lane"));
         final float[] startY = new float[1];
         final int[] startH = new int[1];
         final long[] lastTap = new long[1];
@@ -1187,22 +1211,20 @@ public class NoteEditActivity extends Activity {
                     case MotionEvent.ACTION_DOWN: {
                         long now = System.currentTimeMillis();
                         if (now - lastTap[0] < 350) {
-                            if (parts) partsHeightDp = 56; else laneHeightDp = 60;
+                            laneHeightDp = 60;
                             applyPaneHeights(); saveGodSettings();
                             lastTap[0] = 0;
                             return true;
                         }
                         lastTap[0] = now;
                         startY[0] = ev.getRawY();
-                        startH[0] = parts ? partsHeightDp : laneHeightDp;
+                        startH[0] = laneHeightDp;
                         return true;
                     }
                     case MotionEvent.ACTION_MOVE: {
                         float density = getResources().getDisplayMetrics().density;
                         int delta = Math.round((ev.getRawY() - startY[0]) / density);
-                        if (parts) partsHeightDp =
-                            Math.max(28, Math.min(240, startH[0] + delta));
-                        else laneHeightDp =
+                        laneHeightDp =
                             Math.max(32, Math.min(200, startH[0] + delta));
                         applyPaneHeights();
                         return true;
@@ -1218,18 +1240,13 @@ public class NoteEditActivity extends Activity {
         return handle;
     }
     void applyPaneHeights() {
-        if (trackRowView != null) {
-            ViewGroup.LayoutParams lp = trackRowView.getLayoutParams();
-            lp.height = dp(partsHeightDp);
-            trackRowView.setLayoutParams(lp);
-        }
         if (bendLane != null) {
             ViewGroup.LayoutParams lp = bendLane.getLayoutParams();
             lp.height = dp(laneHeightDp);
             bendLane.setLayoutParams(lp);
             bendLane.invalidate();
         }
-        if (partsView != null) partsView.invalidate();
+        if (roll != null) roll.invalidate();
         if (roll != null) roll.invalidate();
     }
     void applyLaneVisibility(Button toggle) {
@@ -1592,25 +1609,32 @@ public class NoteEditActivity extends Activity {
         }
         popup.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
             public boolean onMenuItemClick(MenuItem item) {
-                int id = item.getItemId();
-                if (id >= 2000) { handleGodMenu(id); return true; }
+                handleMenuId(item.getItemId());
+                return true;
+            }
+        });
+        popup.show();
+    }
+    /** メニュー項目の実行（ポップアップと「その他」タブで共用） */
+    void handleMenuId(int id) {
+                if (id >= 2000) { handleGodMenu(id); return; }
                 if (id >= 1300) {
                     int idx = id - 1300;
                     if (idx < Playback.SPEEDS.length)
                         setPlaySpeed(Playback.SPEEDS[idx]);
-                    return true;
+                    return;
                 }
                 if (id >= 1200) {
                     double[] snapValues = {1, 0.5, 0.25, 0};
                     int idx = id - 1200;
                     if (idx < snapValues.length) setSnapGrid(snapValues[idx]);
-                    return true;
+                    return;
                 }
                 if (id >= 1100) {
                     int idx = id - 1100;
                     Voicebank.ResolveMode[] modes = Voicebank.ResolveMode.values();
                     if (idx < modes.length) setAliasMode(modes[idx]);
-                    return true;
+                    return;
                 }
                 if (id >= 1000) {
                     int idx = id - 1000;
@@ -1631,7 +1655,7 @@ public class NoteEditActivity extends Activity {
                             : Strings.engineStatus(currentEngine.name,
                                 currentEngine.version));
                     }
-                    return true;
+                    return;
                 }
                 switch (id) {
                     case 90: showNewProjectDialog(); break;
@@ -1763,10 +1787,6 @@ public class NoteEditActivity extends Activity {
                         setStatus(Strings.devCleared);
                         break;
                 }
-                return true;
-            }
-        });
-        popup.show();
     }
     /** シンガー選択スピナー付きフォーム部品（プロジェクト設定/新規で共用） */
     static class SingerPicker {
@@ -2199,7 +2219,7 @@ public class NoteEditActivity extends Activity {
                 ? View.VISIBLE : View.GONE);
         updateSongInfo();
         refreshPropertyPanel();
-        if (partsView != null) partsView.invalidate();
+        if (roll != null) roll.invalidate();
         if (lyricField == null) return;
         if (selected != null) {
             lyricField.setText(selected.lyric);
@@ -4808,133 +4828,6 @@ public class NoteEditActivity extends Activity {
     }
 
     // ---------- OpenUtau風UI: パート帯 / プロパティパネル / 表現レーン ----------
-    class PartsView extends View {
-        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        PartsView(Context c) { super(c); }
-        List<double[]> phrases() {
-            List<double[]> out = new ArrayList<double[]>();
-            List<Note> sorted = new ArrayList<Note>(notes);
-            Collections.sort(sorted, new Comparator<Note>() {
-                public int compare(Note a, Note b) {
-                    return Double.compare(a.beat, b.beat);
-                }
-            });
-            double start = -1, end = -1;
-            for (Note n : sorted) {
-                if (start < 0) { start = n.beat; end = n.beat + n.len; }
-                else if (n.beat - end >= 1.0) {
-                    out.add(new double[]{start, end});
-                    start = n.beat; end = n.beat + n.len;
-                } else {
-                    end = Math.max(end, n.beat + n.len);
-                }
-            }
-            if (start >= 0) out.add(new double[]{start, end});
-            return out;
-        }
-        double totalBeat() {
-            double t = beatsPerBar * 4;
-            for (Note n : notes) t = Math.max(t, n.beat + n.len);
-            return t;
-        }
-        @Override protected void onDraw(Canvas cv) {
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(darkTheme() ? 0xFF303030 : 0xFFF5F5F5);
-            cv.drawRect(0, 0, getWidth(), getHeight(), paint);
-            double total = totalBeat();
-            float w = getWidth();
-            // 小節線＋小節番号（空プロジェクトでも帯が見えるように）
-            paint.setTextSize(dp(10));
-            for (double b = 0; b <= total; b += beatsPerBar) {
-                float x = (float) (b / total * w);
-                paint.setColor(darkTheme() ? 0xFF616161 : 0xFFBDBDBD);
-                paint.setStrokeWidth(1);
-                cv.drawLine(x, 0, x, getHeight(), paint);
-                if (b < total) {
-                    paint.setColor(darkTheme() ? 0xFFBDBDBD : 0xFF757575);
-                    cv.drawText(String.valueOf((int)(b / beatsPerBar) + 1),
-                        x + dp(3), dp(12), paint);
-                }
-            }
-            paint.setColor(darkTheme() ? 0xFF616161 : 0xFFBDBDBD);
-            paint.setStrokeWidth(1);
-            cv.drawLine(0, getHeight() - 1, w, getHeight() - 1, paint);
-            if (notes.isEmpty()) {
-                paint.setColor(darkTheme() ? 0xFF9E9E9E : 0xFF9E9E9E);
-                paint.setTextSize(dp(11));
-                cv.drawText(L("パート（ノートを置くとここに表示）",
-                    "Parts (notes will appear here)"),
-                    dp(6), getHeight() - dp(6), paint);
-            }
-            // フレーズブロック
-            paint.setTextSize(dp(10));
-            int index = 1;
-            for (double[] phrase : phrases()) {
-                float x1 = (float) (phrase[0] / total * w);
-                float x2 = (float) (phrase[1] / total * w);
-                paint.setColor(0xFFF8BBD0);
-                cv.drawRoundRect(new RectF(x1 + 1, dp(5), Math.max(x1 + dp(14), x2 - 1),
-                    getHeight() - dp(5)), 6, 6, paint);
-                paint.setColor(0xFF880E4F);
-                float labelY = getHeight() > dp(72)
-                    ? dp(16) : getHeight() / 2f + dp(3);
-                cv.drawText("Part " + index, x1 + dp(5), labelY, paint);
-                // 高いときはピッチ概形（ノートの音程の折れ線）を描く
-                if (getHeight() > dp(56)) {
-                    int lo = 127, hi = 0;
-                    for (Note n : notes)
-                        if (n.beat >= phrase[0] && n.beat < phrase[1]) {
-                            lo = Math.min(lo, n.midi); hi = Math.max(hi, n.midi);
-                        }
-                    if (hi >= lo) {
-                        if (hi == lo) { hi++; lo--; }
-                        float top = dp(22), bottom = getHeight() - dp(8);
-                        paint.setColor(0xFFC2185B);
-                        paint.setStrokeWidth(Math.max(2, dp(2)));
-                        float prevX = -1, prevY = 0;
-                        List<Note> sorted = new ArrayList<Note>(notes);
-                        Collections.sort(sorted, new Comparator<Note>() {
-                            public int compare(Note a, Note b) {
-                                return Double.compare(a.beat, b.beat);
-                            }
-                        });
-                        for (Note n : sorted) {
-                            if (n.beat < phrase[0] || n.beat >= phrase[1]) continue;
-                            float nx1 = (float) (n.beat / total * w);
-                            float nx2 = (float) ((n.beat + n.len) / total * w);
-                            float ny = bottom - (n.midi - lo)
-                                / (float) (hi - lo) * (bottom - top);
-                            if (prevX >= 0) cv.drawLine(prevX, prevY, nx1, ny, paint);
-                            cv.drawLine(nx1, ny, Math.max(nx1 + 2, nx2), ny, paint);
-                            prevX = Math.max(nx1 + 2, nx2); prevY = ny;
-                        }
-                        paint.setStrokeWidth(1);
-                    }
-                }
-                index++;
-            }
-            // 再生ヘッド
-            float hx = (float) (playheadBeat / total * w);
-            paint.setColor(themeAccentColor());
-            paint.setStrokeWidth(2);
-            cv.drawLine(hx, 0, hx, getHeight(), paint);
-        }
-        @Override public boolean onTouchEvent(MotionEvent ev) {
-            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN
-                    || ev.getActionMasked() == MotionEvent.ACTION_MOVE) {
-                double beat = ev.getX() / Math.max(1, getWidth()) * totalBeat();
-                seekToBeat(Math.max(0, beat));
-                if (roll != null) {
-                    roll.beatOffset = Math.max(0, beat - 2);
-                    roll.invalidate();
-                }
-                invalidate();
-                return true;
-            }
-            return true;
-        }
-    }
-
     void setLaneMode(int mode) {
         laneMode = mode;
         saveGodSettings();
@@ -4951,25 +4844,91 @@ public class NoteEditActivity extends Activity {
         }
     }
 
-    void setPropertyPanelOpen(boolean open) {
-        propertyPanelOpen = open;
-        if (propertyPanel == null) return;
-        if (drawerScrim != null)
-            drawerScrim.setVisibility(open ? View.VISIBLE : View.GONE);
-        if (open) {
-            propertyPanel.setVisibility(View.VISIBLE);
-            propertyPanel.setTranslationX(dp(280));
-            propertyPanel.animate().translationX(0).setDuration(180).start();
-            refreshPropertyPanel();
-        } else {
-            propertyPanel.animate().translationX(dp(280)).setDuration(150)
-                .withEndAction(new Runnable() {
-                    public void run() {
-                        if (!propertyPanelOpen)
-                            propertyPanel.setVisibility(View.GONE);
-                    }
-                }).start();
+    void setPropertyPanelOpen(boolean open) { selectTab(open ? 1 : 0); }
+
+    /** 下部タブ切替。編集状態は保持したまま表示だけ切り替える */
+    void selectTab(int tab) {
+        currentTab = tab;
+        propertyPanelOpen = tab == 1;
+        if (editPage != null)
+            editPage.setVisibility(tab == 0 ? View.VISIBLE : View.GONE);
+        if (propertyPanel != null)
+            propertyPanel.setVisibility(tab == 1 ? View.VISIBLE : View.GONE);
+        if (morePage != null)
+            morePage.setVisibility(tab == 2 ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < 3; i++) {
+            if (tabButtons[i] == null) continue;
+            boolean active = i == tab;
+            tabButtons[i].setBackground(roundBg(
+                active ? themeAccentColor() : 0xFFEEEEEE, 12));
+            tabButtons[i].setTextColor(active ? 0xFFFFFFFF : 0xFF555555);
         }
+        if (tab == 1) refreshPropertyPanel();
+        if (tab == 0 && roll != null) roll.invalidate();
+    }
+
+    /** 「その他」タブ: ツール・書き出し・表示/設定への入口 */
+    LinearLayout buildMorePage() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(12), dp(8), dp(12), dp(16));
+        form.setBackgroundColor(darkTheme() ? 0xFF303030 : 0xFFFAFAFA);
+        omHeader(form, L("ツール", "Tools"));
+        moreButton(form, L("おまかせ…", "Omakase (Auto-tune)…"), 88);
+        moreButton(form, L("移調…", "Transpose…"), 87);
+        moreButton(form, L("歌詞一括入力…", "Bulk Lyrics…"), 17);
+        moreButton(form, L("全選択", "Select All"), 2000);
+        moreButton(form, L("クオンタイズ", "Quantize"), 2004);
+        moreButton(form, L("ヒューマナイズ", "Humanize"), 2005);
+        moreButton(form, L("レガート", "Legato"), 2006);
+        moreButton(form, L("スケールスナップ", "Scale Snap"), 2050);
+        omHeader(form, L("書き出し・保存", "Export / Save"));
+        moreButton(form, Strings.exportWav, 3);
+        moreButton(form, L("MIDI書き出し", "Export MIDI"), 94);
+        moreButton(form, L("UST書き出し", "Export UST"), 84);
+        moreButton(form, L("プロジェクト保存 (.sdp)", "Save Project (.sdp)"), 5);
+        moreButton(form, L("プロジェクト複製", "Duplicate Project"), 92);
+        moreButton(form, L("テンプレート保存", "Save Template"), 95);
+        moreButton(form, L("テンプレート読み込み", "Load Template"), 96);
+        moreButton(form, L("自動バックアップ", "Auto Backups"), 98);
+        omHeader(form, L("表示・設定", "Display / Settings"));
+        Button themeBtn = btn(L("テーマ切替", "Switch Theme"),
+            new View.OnClickListener() {
+                public void onClick(View v) {
+                    handleMenuId(2200 + (themeIndex + 1) % 5);
+                }
+            });
+        themeBtn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        form.addView(themeBtn, moreLp());
+        moreButton(form, L("ズームリセット", "Reset Zoom"), 2224);
+        moreButton(form, L("全体フィット表示", "Fit All"), 2225);
+        moreButton(form, L("ピッチカーブ表示切替", "Toggle Pitch Curve"), 53);
+        moreButton(form, L("プロジェクト設定", "Project Settings"), 22);
+        moreButton(form, L("プロジェクト統計", "Project Statistics"), 97);
+        moreButton(form, L("キーボードショートカット", "Keyboard Shortcuts"), 99);
+        moreButton(form, Strings.info, 40);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(form);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.addView(scroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT));
+        return page;
+    }
+    LinearLayout.LayoutParams moreLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        lp.setMargins(0, dp(2), 0, dp(2));
+        return lp;
+    }
+    void moreButton(LinearLayout form, String text, final int menuId) {
+        Button b = btn(text, new View.OnClickListener() {
+            public void onClick(View v) { handleMenuId(menuId); }
+        });
+        b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        b.setPadding(dp(14), 0, dp(14), 0);
+        form.addView(b, moreLp());
     }
 
     EditText panelInput(LinearLayout form, String labelText, String hint) {
@@ -5713,12 +5672,22 @@ public class NoteEditActivity extends Activity {
                         rangeStart = 0; rangeEnd = loopEnd;
                     }
                 }
+                // 注意: minBufferSizeはステレオ構成で取得する。モノラル用の
+                // 値をステレオに使うと環境（Waydroid等）で最小値を下回り、
+                // AudioTrackが未初期化のまま無音になる（v1.3の不具合）。
                 int minBuf = AudioTrack.getMinBufferSize(FaveEngine.SR,
-                    AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                    AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
                 tr = new AudioTrack(AudioManager.STREAM_MUSIC, FaveEngine.SR,
                     AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT,
-                    Math.max(minBuf, 16384), AudioTrack.MODE_STREAM);
+                    Playback.streamBufferBytes(minBuf), AudioTrack.MODE_STREAM);
                 track = tr;
+                if (tr.getState() != AudioTrack.STATE_INITIALIZED) {
+                    // ストリーミングが使えない環境ではモノラル静的再生へ
+                    int pos0 = (int)Math.round(startBeat * 60.0 / activeBpm
+                        * FaveEngine.SR);
+                    playMonoStaticFallback(songL, songR, pos0, rangeEnd);
+                    return;
+                }
                 tr.play();
                 setStatus(lastMissingCount > 0
                     ? Strings.aliasMissing(lastMissingCount)
@@ -5740,7 +5709,7 @@ public class NoteEditActivity extends Activity {
                             clickChunk[i * 2] = v;
                             clickChunk[i * 2 + 1] = v;
                         }
-                        tr.write(clickChunk, 0, n * 2);
+                        if (tr.write(clickChunk, 0, n * 2) < 0) break;
                         cpos += n;
                     }
                 }
@@ -5766,7 +5735,13 @@ public class NoteEditActivity extends Activity {
                         chunk[i * 2 + 1] = (short)Math.round(Math.max(-1,
                             Math.min(1, songR[pos + i])) * 32767);
                     }
-                    tr.write(chunk, 0, n * 2);
+                    int wrote = tr.write(chunk, 0, n * 2);
+                    if (wrote < 0) {
+                        // 書き込み失敗（未初期化等）: 無音のまま進めず
+                        // モノラル静的再生へフォールバック
+                        playMonoStaticFallback(songL, songR, pos, rangeEnd);
+                        return;
+                    }
                     pos += n;
                     playSamplePos = pos;
                 }
@@ -5794,6 +5769,52 @@ public class NoteEditActivity extends Activity {
                 } });
             }
         } }).start();
+    }
+    /**
+     * ステレオ・ストリーミング再生が使えない環境向けフォールバック。
+     * L/Rをミックスしたモノラルを MODE_STATIC で再生する
+     * （v1.2.1まで音が出ていた方式）。再生スレッドから呼ぶこと。
+     */
+    void playMonoStaticFallback(double[] songL, double[] songR,
+            int startPos, int rangeEnd) {
+        int from = Math.max(0, Math.min(startPos, rangeEnd));
+        int len = Math.max(0, rangeEnd - from);
+        if (len <= 0) return;
+        short[] buf = new short[len];
+        for (int i = 0; i < len; i++) {
+            double v = (songL[from + i] + songR[from + i]) / 2;
+            buf[i] = (short) Math.round(
+                Math.max(-1, Math.min(1, v)) * 32767);
+        }
+        int minBuf = AudioTrack.getMinBufferSize(FaveEngine.SR,
+            AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+        AudioTrack tr = new AudioTrack(AudioManager.STREAM_MUSIC,
+            FaveEngine.SR, AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            Math.max(minBuf, buf.length * 2), AudioTrack.MODE_STATIC);
+        if (tr.getState() != AudioTrack.STATE_INITIALIZED) {
+            tr.release();
+            setStatus(Strings.playFail("AudioTrack"));
+            return;
+        }
+        tr.write(buf, 0, buf.length);
+        track = tr;
+        tr.play();
+        long startMs = System.currentTimeMillis();
+        try {
+            while (playing) {
+                long elapsed = System.currentTimeMillis() - startMs;
+                int pos = from + (int) (elapsed * FaveEngine.SR / 1000);
+                playSamplePos = Math.min(pos, rangeEnd);
+                if (pos >= rangeEnd) break;
+                Thread.sleep(50);
+            }
+        } catch (InterruptedException ignored) {
+        } finally {
+            try { tr.stop(); } catch (Exception ignored) {}
+            tr.release();
+            if (track == tr) track = null;
+        }
     }
     void stopPlay() {
         playing = false;

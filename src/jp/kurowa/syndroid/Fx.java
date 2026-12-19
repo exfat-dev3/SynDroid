@@ -19,6 +19,26 @@ public class Fx {
         public double pan = 0;       // 33: -1(左)..1(右)
         public double master = 1;    // 34: 0..1.5
         public boolean breath = false; // 36: 息継ぎマーカー
+        /**
+         * 保存済み設定の異常値ガード。NaN・範囲外・マスター/EQの0
+         * （無音になる）はデフォルトへ戻す。読み込み時に必ず通す。
+         */
+        public void sanitize() {
+            if (Double.isNaN(fadeInSec) || fadeInSec < 0) fadeInSec = 0;
+            if (Double.isNaN(fadeOutSec) || fadeOutSec < 0) fadeOutSec = 0;
+            reverb = clamp01(reverb); echo = clamp01(echo);
+            chorus = clamp01(chorus);
+            if (Double.isNaN(eqLow) || eqLow <= 0) eqLow = 1;
+            if (Double.isNaN(eqHigh) || eqHigh <= 0) eqHigh = 1;
+            if (Double.isNaN(pan)) pan = 0;
+            pan = Math.max(-1, Math.min(1, pan));
+            if (Double.isNaN(master) || master <= 0) master = 1;
+            if (master > 1.5) master = 1.5;
+        }
+        static double clamp01(double v) {
+            if (Double.isNaN(v)) return 0;
+            return Math.max(0, Math.min(1, v));
+        }
         public boolean anyStereo() {
             return reverb > 0 || echo > 0 || chorus > 0 || pan != 0;
         }

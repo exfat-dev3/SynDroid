@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 21;
-    public static final String VERSION_NAME = "1.3.3";
+    public static final int VERSION_CODE = 22;
+    public static final String VERSION_NAME = "1.3.4";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("1.3.4",
+            "・音が出ない不具合を修正: ステレオ再生用AudioTrackのバッファ最小値をモノラル構成で取得していたため、環境（Waydroid等）で未初期化のまま無音になっていた。ステレオ構成で取得し十分なバッファを確保、初期化/書き込み失敗時はモノラル静的再生へ自動フォールバック。保存済み設定に異常な0/NaNがあってもデフォルトへ戻すガード追加\n・パート機能を削除し、下部タブ「ノート編集 / ノートプロパティ / その他」を追加。プロパティは右ドロワーから下部タブ画面へ、その他タブにツール・書き出し・表示/設定の入口を集約（上部バーは共通、タブ切替で編集状態は保持）",
+            "• Fixed silent playback: the stereo AudioTrack buffer minimum was queried for mono, leaving the track uninitialized (silent) on some environments such as Waydroid. Now queried for stereo with a larger buffer, with automatic fallback to mono static playback if initialization/writes fail. Guard against abnormal zero/NaN saved settings\n• Removed the parts feature; added bottom tabs Note Edit / Note Properties / More. Properties moved from the right drawer to a bottom-tab screen; More collects tools, export and display/settings entries (shared top bar, edit state kept across tabs)"));
         list.add(new Entry("1.3.3",
             "・画面サイズ変更（ウィンドウリサイズ・回転）で編集中の変更が破棄される不具合を修正: Activityを再生成しない設定にし、万一再生成されてもプロジェクト・選択・スクロール/ズーム・再生ヘッド等を復元。シンガーメーカー/スタート画面も同様\n・パート画面とピアノロールの境界にドラッグハンドル（≡）を追加: 上下ドラッグでパート画面の高さを変更（ダブルタップで標準に戻る、設定は保存）。大きくするとピッチ概形も表示。表現レーン境界にも同様のハンドル",
             "• Fixed edits being discarded on window resize/rotation: activities no longer recreate on configuration changes, and project/selection/scroll/zoom/playhead are restored even if recreated. Singer Maker and start page too\n• Drag handle (≡) between the parts view and piano roll: drag to resize the parts view (double-tap resets, height is saved); taller view shows a pitch outline. Same handle for the expression lane"));

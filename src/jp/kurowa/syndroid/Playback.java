@@ -24,6 +24,18 @@ public class Playback {
         return s + "x";
     }
 
+    /**
+     * ストリーミング再生用AudioTrackのバッファサイズ（バイト）。
+     * minBufferSize は必ず実際のチャンネル構成（ステレオ）で取得した
+     * 値を渡すこと。モノラル用の最小値をステレオに使うと環境によって
+     * 最小値を下回り、AudioTrackが未初期化のまま無音になる。
+     * 余裕を持って最小値の2倍・最低64KBを確保する。
+     */
+    public static int streamBufferBytes(int minBufferSize) {
+        if (minBufferSize <= 0) return 65536;
+        return Math.max(minBufferSize * 2, 65536);
+    }
+
     // 表現レーン（DYN/VEL）の値変換
     public static final double DYN_MAX = 150, VEL_MAX = 200;
     public static double laneValueFromY(double y, double height, double max) {

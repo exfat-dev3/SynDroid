@@ -1311,6 +1311,29 @@ public class TestMain {
                 peak2 = Math.max(peak2, Math.abs(st2[0][i]));
             check("fx-chain", peak2 > 0.5 && peak2 <= 0.98
                 && Math.abs(st2[0][0]) < 0.01, "peak=" + peak2);
+            // デフォルト設定のままFXを通しても無音にならない（v1.3無音バグ回帰）
+            Fx.Settings def = new Fx.Settings();
+            double[][] stDef = Fx.process(mono, FaveEngine.SR, def);
+            double rmsL = rms(stDef[0]), rmsR = rms(stDef[1]);
+            System.out.printf("fx default RMS L=%.3f R=%.3f (入力%.3f)%n",
+                rmsL, rmsR, rms(mono));
+            check("fx-default-not-silent", rmsL > 0.1 && rmsR > 0.1,
+                "L=" + rmsL + " R=" + rmsR);
+            // 異常な0/NaN設定のガード
+            Fx.Settings badFx = new Fx.Settings();
+            badFx.master = 0; badFx.eqLow = 0; badFx.eqHigh = Double.NaN;
+            badFx.pan = Double.NaN; badFx.reverb = Double.NaN;
+            badFx.sanitize();
+            double[][] stBad = Fx.process(mono, FaveEngine.SR, badFx);
+            check("fx-sanitize-zero",
+                badFx.master == 1 && badFx.eqLow == 1 && badFx.eqHigh == 1
+                && rms(stBad[0]) > 0.1 && rms(stBad[1]) > 0.1,
+                "master=" + badFx.master + " rmsL=" + rms(stBad[0]));
+            // ストリーミングバッファは最小値以上を確保
+            check("stream-buffer",
+                Playback.streamBufferBytes(17640) >= 35280
+                && Playback.streamBufferBytes(0) == 65536
+                && Playback.streamBufferBytes(-1) == 65536, "");
             check("lane-math",
                 Math.abs(Playback.laneValueFromY(0, 100, 150) - 150) < 0.01
                 && Math.abs(Playback.laneValueFromY(100, 100, 150)) < 0.01
@@ -1361,14 +1384,15 @@ public class TestMain {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
             // v1.3.3 が先頭、v1.3 / v1.2.1 / v1.2 / v1.1-pre / v1.0 の項目も残る
             check("release-notes-versions",
-                notes.size() == 8 && notes.get(0).version.equals("1.3.3")
-                && notes.get(1).version.equals("1.3.2")
-                && notes.get(2).version.equals("1.3.1")
-                && notes.get(3).version.equals("1.3")
-                && notes.get(4).version.equals("1.2.1")
-                && notes.get(5).version.equals("1.2")
-                && notes.get(6).version.equals("1.1-pre")
-                && notes.get(7).version.equals("1.0")
+                notes.size() == 9 && notes.get(0).version.equals("1.3.4")
+                && notes.get(1).version.equals("1.3.3")
+                && notes.get(2).version.equals("1.3.2")
+                && notes.get(3).version.equals("1.3.1")
+                && notes.get(4).version.equals("1.3")
+                && notes.get(5).version.equals("1.2.1")
+                && notes.get(6).version.equals("1.2")
+                && notes.get(7).version.equals("1.1-pre")
+                && notes.get(8).version.equals("1.0")
                 && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
                 && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty()
                 && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty()
@@ -1378,8 +1402,9 @@ public class TestMain {
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("1.3.3")
-                && ReleaseNotes.VERSION_CODE == 21
+                && ReleaseNotes.VERSION_NAME.equals("1.3.4")
+                && ReleaseNotes.VERSION_CODE == 22
+                && ReleaseNotes.text(false).contains("v1.3.4")
                 && ReleaseNotes.text(false).contains("v1.3.3")
                 && ReleaseNotes.text(false).contains("v1.3")
                 && ReleaseNotes.text(false).contains("v1.2.1")
@@ -1523,6 +1548,14 @@ public class TestMain {
                     r.length, rms(r), p2);
                 check("bank-pitch", Math.abs(p2 - 261.63) / 261.63 < 0.08, "pitch=" + p2);
                 check("bank-rms", rms(r) > 0.01, "rms=" + rms(r));
+                // 実音源レンダリング→デフォルトFXでも無音にならない
+                double[][] bankFx = Fx.process(r, FaveEngine.SR,
+                    new Fx.Settings());
+                System.out.printf("bank fx default RMS L=%.3f R=%.3f%n",
+                    rms(bankFx[0]), rms(bankFx[1]));
+                check("bank-fx-default-not-silent",
+                    rms(bankFx[0]) > 0.01 && rms(bankFx[1]) > 0.01,
+                    "L=" + rms(bankFx[0]) + " R=" + rms(bankFx[1]));
                 // 複数ノート分（40音以上）読んでもキャッシュは上限32以内
                 int read = 0;
                 for (String lyric : vb.lyricCandidates()) {
