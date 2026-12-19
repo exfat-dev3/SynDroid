@@ -33,13 +33,85 @@ import java.util.concurrent.*;
 public class SimpleEnunu {
 
     // ================= テンソル =================
+    /**
+     * 大きい重みは half-float（2バイト/要素）で保持してヒープを半減する。
+     * 演算時は floats() で一時的に展開する（保持はしない）。
+     */
     public static class Tensor {
         public int[] shape;
-        public float[] data;
+        public float[] data;   // 小さいテンソルのみ。大きい場合は null
+        public short[] half;   // 大きいテンソルの half-float 保持
+        public int numel;
+        static final int HALF_THRESHOLD = 32768;
         public Tensor(int[] shape, float[] data) {
-            this.shape = shape; this.data = data;
+            this.shape = shape;
+            this.numel = data.length;
+            if (data.length > HALF_THRESHOLD) {
+                this.half = new short[data.length];
+                for (int i = 0; i < data.length; i++)
+                    this.half[i] = encodeHalf(data[i]);
+                this.data = null;
+            } else {
+                this.data = data;
+            }
         }
-        public int size() { return data.length; }
+        Tensor(int[] shape, short[] half) {
+            this.shape = shape;
+            this.half = half;
+            this.numel = half.length;
+        }
+        public int size() { return numel; }
+        public float get(int i) {
+            return data != null ? data[i] : decodeHalf(half[i]);
+        }
+        /** float配列として使う（half保持なら一時展開。呼び出し側で保持しない） */
+        public float[] floats() {
+            if (data != null) return data;
+            float[] out = new float[numel];
+            for (int i = 0; i < numel; i++) out[i] = decodeHalf(half[i]);
+            return out;
+        }
+        /** 保持バイト数の目安 */
+        public long bytes() {
+            return half != null ? half.length * 2L : numel * 4L;
+        }
+    }
+
+    static short encodeHalf(float f) {
+        int bits = Float.floatToIntBits(f);
+        int sign = (bits >>> 16) & 0x8000;
+        int exp = ((bits >>> 23) & 0xff) - 112;
+        int frac = bits & 0x7fffff;
+        if (exp >= 31) return (short) (sign | 0x7c00 | (frac != 0 ? 0x200 : 0));
+        if (exp <= 0) {
+            if (exp < -10) return (short) sign;
+            frac |= 0x800000;
+            int shift = 14 - exp;
+            int halfFrac = frac >> shift;
+            if ((frac >> (shift - 1) & 1) != 0
+                    && (halfFrac & 1) != 0) halfFrac++;
+            return (short) (sign | halfFrac);
+        }
+        int halfFrac = frac >> 13;
+        if ((frac & 0x1000) != 0 && (halfFrac & 1) != 0) {
+            halfFrac++;
+            if (halfFrac >= 0x400) { halfFrac = 0; exp++; }
+        }
+        return (short) (sign | (exp << 10) | halfFrac);
+    }
+    static float decodeHalf(short hs) {
+        int h = hs & 0xffff;
+        int sign = (h >> 15) & 1, exp = (h >> 10) & 0x1f, frac = h & 0x3ff;
+        if (exp == 0) {
+            float v = frac / 1024f * 0.00006097555f; // 2^-14
+            return sign == 1 ? -v : v;
+        }
+        if (exp == 31)
+            return frac == 0 ? (sign == 1 ? Float.NEGATIVE_INFINITY
+                                          : Float.POSITIVE_INFINITY)
+                             : Float.NaN;
+        float v = (1 + frac / 1024f) * (float) Math.pow(2, exp - 15);
+        return sign == 1 ? -v : v;
     }
 
     /** .pth（zip checkpoint）からテンソル辞書を取り出す。コード実行なし。 */
@@ -59,13 +131,83 @@ public class SimpleEnunu {
         if (pkl == null)
             throw new IOException("SimpleEnunu: .pth内にdata.pklがありません"
                 + "（旧形式checkpointは未対応）");
-        Pickle pk = new Pickle(pkl, entries, prefix);
+        final Map<String, byte[]> ent = entries;
+        final String pre = prefix;
+        Pickle pk = new Pickle(pkl, new StorageLoader() {
+            public byte[] load(String id) {
+                byte[] raw = ent.remove(pre + "data/" + id);
+                if (raw == null) raw = ent.remove("data/" + id);
+                if (raw == null) {
+                    for (String k : new ArrayList<String>(ent.keySet()))
+                        if (k.endsWith("data/" + id)) {
+                            raw = ent.remove(k); break;
+                        }
+                }
+                return raw;
+            }
+        });
         Object root = pk.parse();
         Map<String, Tensor> out = new LinkedHashMap<String, Tensor>();
         collectTensors(root, "", out);
         if (out.isEmpty())
             throw new IOException("SimpleEnunu: .pthからテンソルを取り出せませんでした");
-        // checkpointの state_dict. / module. プレフィックスを剥がす
+        return stripPrefixes(out);
+    }
+
+    /**
+     * .pthファイルをストリーミングで読む。ZIP全体や全エントリを
+     * メモリに保持せず、data.pklと各storageを1つずつ読んで変換する。
+     * 大きい重みはhalf-float保持になるため、ピークは概ね
+     * 「half重み合計 + 最大storage 1個分」に収まる。
+     */
+    public static Map<String, Tensor> loadPth(File file) throws IOException {
+        final SjisZip zip = new SjisZip(file);
+        try {
+            SjisZip.Entry pklEntry = null;
+            String prefix = "";
+            final Map<String, SjisZip.Entry> byName =
+                new HashMap<String, SjisZip.Entry>();
+            for (SjisZip.Entry e : zip.entries) {
+                byName.put(e.name, e);
+                if (e.name.endsWith("data.pkl") && pklEntry == null) {
+                    pklEntry = e;
+                    prefix = e.name.substring(0,
+                        e.name.length() - "data.pkl".length());
+                }
+            }
+            if (pklEntry == null)
+                throw new IOException("SimpleEnunu: .pth内にdata.pklが"
+                    + "ありません（旧形式checkpointは未対応）");
+            byte[] pkl = zip.read(pklEntry, 64 * 1024 * 1024);
+            final String pre = prefix;
+            Pickle pk = new Pickle(pkl, new StorageLoader() {
+                public byte[] load(String id) throws IOException {
+                    SjisZip.Entry e = byName.get(pre + "data/" + id);
+                    if (e == null) e = byName.get("data/" + id);
+                    if (e == null) {
+                        for (SjisZip.Entry cand : zip.entries)
+                            if (cand.name.endsWith("data/" + id)) {
+                                e = cand; break;
+                            }
+                    }
+                    if (e == null) return null;
+                    return zip.read(e, 512 * 1024 * 1024);
+                }
+            });
+            Object root = pk.parse();
+            Map<String, Tensor> out = new LinkedHashMap<String, Tensor>();
+            collectTensors(root, "", out);
+            if (out.isEmpty())
+                throw new IOException(
+                    "SimpleEnunu: .pthからテンソルを取り出せませんでした");
+            return stripPrefixes(out);
+        } finally {
+            zip.close();
+        }
+    }
+
+    private static Map<String, Tensor> stripPrefixes(
+            Map<String, Tensor> out) {
         for (String pre : new String[]{"state_dict.", "module."}) {
             boolean all = true;
             for (String k : out.keySet())
@@ -195,17 +337,20 @@ public class SimpleEnunu {
         GlobalRef(String name) { this.name = name; }
     }
 
+    interface StorageLoader {
+        byte[] load(String id) throws IOException;
+    }
+
     static class Pickle {
         final byte[] b;
-        final Map<String, byte[]> entries;
-        final String prefix;
+        final StorageLoader loader;
         int pos;
         final List<Object> stack = new ArrayList<Object>();
         final Map<Integer, Object> memo = new HashMap<Integer, Object>();
         static final Object MARK = new Object();
 
-        Pickle(byte[] b, Map<String, byte[]> entries, String prefix) {
-            this.b = b; this.entries = entries; this.prefix = prefix;
+        Pickle(byte[] b, StorageLoader loader) {
+            this.b = b; this.loader = loader;
         }
 
         Object parse() throws IOException {
@@ -508,21 +653,17 @@ public class SimpleEnunu {
 
         Tensor readTensor(StorageRef st, long offset, int[] shape,
                           int[] stride) throws IOException {
-            byte[] raw = entries.get(prefix + "data/" + st.id);
-            if (raw == null) raw = entries.get("data/" + st.id);
-            if (raw == null) {
-                for (Map.Entry<String, byte[]> e : entries.entrySet())
-                    if (e.getKey().endsWith("data/" + st.id)) {
-                        raw = e.getValue(); break;
-                    }
-            }
+            byte[] raw = loader.load(st.id);
             if (raw == null)
                 throw new IOException("SimpleEnunu: storage data/" + st.id
                     + " が.pth内にありません");
             int numel = 1;
             for (int s : shape) numel *= Math.max(0, s);
             if (shape.length == 0) numel = 1;
-            float[] data = new float[numel];
+            // 大きいテンソルはfloat配列を作らずhalfへ直接エンコード
+            boolean toHalf = numel > Tensor.HALF_THRESHOLD;
+            float[] data = toHalf ? null : new float[numel];
+            short[] half = toHalf ? new short[numel] : null;
             String dtype = st.dtype == null ? "" : st.dtype;
             int elemSize = dtype.contains("Double") ? 8
                 : dtype.contains("Half") || dtype.contains("BFloat16") ? 2
@@ -547,13 +688,16 @@ public class SimpleEnunu {
                 for (int i = 0; i < shape.length; i++)
                     elemPos += (long) idx[i] * st2[i];
                 long bytePos = elemPos * elemSize;
-                data[n] = readScalar(raw, (int) bytePos, dtype, elemSize);
+                float v = readScalar(raw, (int) bytePos, dtype, elemSize);
+                if (toHalf) half[n] = encodeHalf(v);
+                else data[n] = v;
                 for (int i = shape.length - 1; i >= 0; i--) {
                     if (++idx[i] < shape[i]) break;
                     idx[i] = 0;
                 }
             }
-            return new Tensor(shape, data);
+            return toHalf ? new Tensor(shape, half)
+                          : new Tensor(shape, data);
         }
 
         float readScalar(byte[] raw, int p, String dtype, int elemSize) {
@@ -691,8 +835,8 @@ public class SimpleEnunu {
     static float[][] linear(final float[][] x, Tensor weight, Tensor bias) {
         final int in = weight.shape[1], out = weight.shape[0];
         final float[][] y = new float[x.length][out];
-        final float[] wd = weight.data;
-        final float[] bd = bias != null ? bias.data : null;
+        final float[] wd = weight.floats();
+        final float[] bd = bias != null ? bias.floats() : null;
         parallelRows(x.length, (long) in * out, new RowTask() {
             public void run(int from, int to) {
                 for (int i = from; i < to; i++) {
@@ -734,7 +878,7 @@ public class SimpleEnunu {
             out = weight.shape[0], k = weight.shape[2];
         final float[][] y = new float[t][out];
         final float[] wd = transposedConv(weight);
-        final float[] bd = bias != null ? bias.data : null;
+        final float[] bd = bias != null ? bias.floats() : null;
         parallelRows(t, (long) in * out * k, new RowTask() {
             public void run(int from, int to) {
                 for (int i = from; i < to; i++) {
@@ -767,12 +911,14 @@ public class SimpleEnunu {
         if (cached != null) return cached;
         int out = weight.shape[0], in = weight.shape[1], k = weight.shape[2];
         float[] tw = new float[out * in * k];
-        float[] wd = weight.data;
+        float[] wd = weight.floats();
         for (int o = 0; o < out; o++)
             for (int j = 0; j < in; j++)
                 for (int kk = 0; kk < k; kk++)
                     tw[(kk * in + j) * out + o] = wd[(o * in + j) * k + kk];
-        if (convTransposeCache.size() < 512)
+        // 大きい重みの転置を保持するとメモリを圧迫するため、
+        // 小さいものだけキャッシュする
+        if (weight.size() <= 131072 && convTransposeCache.size() < 64)
             convTransposeCache.put(weight, tw);
         return tw;
     }
@@ -792,13 +938,13 @@ public class SimpleEnunu {
         Tensor mean = opt(w, prefix + ".running_mean");
         Tensor var = opt(w, prefix + ".running_var");
         if (mean == null || var == null) return;
-        int c = mean.data.length;
+        int c = mean.size();
         for (float[] row : x) {
             for (int j = 0; j < c && j < row.length; j++) {
-                double g = gamma != null ? gamma.data[j] : 1;
-                double bb = beta != null ? beta.data[j] : 0;
-                row[j] = (float) ((row[j] - mean.data[j])
-                    / Math.sqrt(var.data[j] + 1e-5) * g + bb);
+                double g = gamma != null ? gamma.get(j) : 1;
+                double bb = beta != null ? beta.get(j) : 0;
+                row[j] = (float) ((row[j] - mean.get(j))
+                    / Math.sqrt(var.get(j) + 1e-5) * g + bb);
             }
         }
     }
@@ -817,10 +963,10 @@ public class SimpleEnunu {
             var /= c;
             double inv = 1 / Math.sqrt(var + 1e-5);
             for (int j = 0; j < c; j++) {
-                double g = gamma != null && j < gamma.data.length
-                    ? gamma.data[j] : 1;
-                double bb = beta != null && j < beta.data.length
-                    ? beta.data[j] : 0;
+                double g = gamma != null && j < gamma.size()
+                    ? gamma.get(j) : 1;
+                double bb = beta != null && j < beta.size()
+                    ? beta.get(j) : 0;
                 row[j] = (float) ((row[j] - mean) * inv * g + bb);
             }
         }
@@ -839,18 +985,21 @@ public class SimpleEnunu {
     static float[][] lstmRun(float[][] x, Tensor wih, Tensor whh,
                              Tensor bih, Tensor bhh, boolean reverse) {
         int t = x.length, in = wih.shape[1], h = whh.shape[1];
+        final float[] wihD = wih.floats(), whhD = whh.floats();
+        final float[] bihD = bih != null ? bih.floats() : null;
+        final float[] bhhD = bhh != null ? bhh.floats() : null;
         float[][] y = new float[t][h];
         double[] hc = new double[h], cc = new double[h];
         for (int step = 0; step < t; step++) {
             int i = reverse ? t - 1 - step : step;
             double[] gates = new double[4 * h];
             for (int g = 0; g < 4 * h; g++) {
-                double s = (bih != null ? bih.data[g] : 0)
-                    + (bhh != null ? bhh.data[g] : 0);
+                double s = (bihD != null ? bihD[g] : 0)
+                    + (bhhD != null ? bhhD[g] : 0);
                 int baseI = g * in;
-                for (int j = 0; j < in; j++) s += wih.data[baseI + j] * x[i][j];
+                for (int j = 0; j < in; j++) s += wihD[baseI + j] * x[i][j];
                 int baseH = g * h;
-                for (int j = 0; j < h; j++) s += whh.data[baseH + j] * hc[j];
+                for (int j = 0; j < h; j++) s += whhD[baseH + j] * hc[j];
                 gates[g] = s;
             }
             for (int j = 0; j < h; j++) {
@@ -940,7 +1089,7 @@ public class SimpleEnunu {
         for (int i = 0; i < t; i++) {
             int base = Math.min(ph[i], emb.shape[0] - 1) * embedDim;
             for (int j = 0; j < embedDim && j < y[i].length; j++)
-                y[i][j] += emb.data[base + j];
+                y[i][j] += emb.get(base + j);
         }
         return y;
     }
@@ -1076,14 +1225,14 @@ public class SimpleEnunu {
         // betas/alphas_cumprodはモデル内バッファがあれば実値を使う
         Tensor betasT = opt(w, prefix + ".betas");
         Tensor alphasCumT = opt(w, prefix + ".alphas_cumprod");
-        int K = betasT != null ? betasT.data.length : 100;
+        int K = betasT != null ? betasT.size() : 100;
         double[] alphasCum = new double[K];
-        if (alphasCumT != null && alphasCumT.data.length == K) {
-            for (int i = 0; i < K; i++) alphasCum[i] = alphasCumT.data[i];
+        if (alphasCumT != null && alphasCumT.size() == K) {
+            for (int i = 0; i < K; i++) alphasCum[i] = alphasCumT.get(i);
         } else {
             double acc = 1;
             for (int i = 0; i < K; i++) {
-                double beta = betasT != null ? betasT.data[i]
+                double beta = betasT != null ? betasT.get(i)
                     : 0.0001 + (0.06 - 0.0001) * i / Math.max(1, K - 1);
                 acc *= 1 - beta;
                 alphasCum[i] = acc;
@@ -1348,11 +1497,11 @@ public class SimpleEnunu {
                 int ch = enc[0].length;
                 for (int s = 0; s < steps; s++) {
                     for (int c = 0; c < ch; c++) {
-                        double sum = downB != null ? downB.data[c] : 0;
+                        double sum = downB != null ? downB.get(c) : 0;
                         for (int kk = 0; kk < reduction; kk++) {
                             int pos = s * reduction + kk;
                             if (pos < t)
-                                sum += downW.data[c * reduction + kk]
+                                sum += downW.get(c * reduction + kk)
                                     * enc[pos][c];
                         }
                         down[s][c] = (float) sum;
@@ -1379,6 +1528,25 @@ public class SimpleEnunu {
         float[] prevOut = new float[1];
         float[][] out = new float[t][1];
         Tensor featW = need(w, dp + ".feat_out.weight");
+        // decoder重みはステップループ前に一度だけ展開する
+        float[][] decWih = new float[decoderLayers][];
+        float[][] decWhh = new float[decoderLayers][];
+        float[][] decBih = new float[decoderLayers][];
+        float[][] decBhh = new float[decoderLayers][];
+        int[] decIn = new int[decoderLayers];
+        for (int layer = 0; layer < decoderLayers; layer++) {
+            String lp = opt(w, dp + ".lstm." + layer + ".cell.weight_ih") != null
+                ? dp + ".lstm." + layer + ".cell"
+                : dp + ".lstm." + layer + ".lstm";
+            Tensor tw = need(w, lp + ".weight_ih");
+            decIn[layer] = tw.shape[1];
+            decWih[layer] = tw.floats();
+            decWhh[layer] = need(w, lp + ".weight_hh").floats();
+            Tensor tb = opt(w, lp + ".bias_ih");
+            decBih[layer] = tb != null ? tb.floats() : null;
+            tb = opt(w, lp + ".bias_hh");
+            decBhh[layer] = tb != null ? tb.floats() : null;
+        }
         double maxRatio = 600 * Math.log(2) / 1200;
         for (int s = 0; s < steps; s++) {
             float[] inp = new float[enc[s].length + 1];
@@ -1387,22 +1555,17 @@ public class SimpleEnunu {
             double[] curIn = new double[inp.length];
             for (int i = 0; i < inp.length; i++) curIn[i] = inp[i];
             for (int layer = 0; layer < decoderLayers; layer++) {
-                String lp = opt(w, dp + ".lstm." + layer + ".cell.weight_ih") != null
-                    ? dp + ".lstm." + layer + ".cell"
-                    : dp + ".lstm." + layer + ".lstm";
-                Tensor wih = need(w, lp + ".weight_ih");
-                Tensor whh = need(w, lp + ".weight_hh");
-                Tensor bih = opt(w, lp + ".bias_ih");
-                Tensor bhh = opt(w, lp + ".bias_hh");
+                float[] wihD = decWih[layer], whhD = decWhh[layer];
+                float[] bihD = decBih[layer], bhhD = decBhh[layer];
                 double[] gates = new double[4 * hidden];
-                int in = wih.shape[1];
+                int in = decIn[layer];
                 for (int g = 0; g < 4 * hidden; g++) {
-                    double sum = (bih != null ? bih.data[g] : 0)
-                        + (bhh != null ? bhh.data[g] : 0);
+                    double sum = (bihD != null ? bihD[g] : 0)
+                        + (bhhD != null ? bhhD[g] : 0);
                     for (int j = 0; j < in && j < curIn.length; j++)
-                        sum += wih.data[g * in + j] * curIn[j];
+                        sum += wihD[g * in + j] * curIn[j];
                     for (int j = 0; j < hidden; j++)
-                        sum += whh.data[g * hidden + j] * hs[layer][j];
+                        sum += whhD[g * hidden + j] * hs[layer][j];
                     gates[g] = sum;
                 }
                 for (int j = 0; j < hidden; j++) {
@@ -1454,7 +1617,7 @@ public class SimpleEnunu {
         public int sampleRate = 48000;
         public int framePeriodMs = 5;
         public final List<String> warnings = new ArrayList<String>();
-        public int diffusionSteps = 6;
+        public int diffusionSteps = 10;
 
         public boolean ready() { return acoustic != null; }
     }
@@ -1481,35 +1644,50 @@ public class SimpleEnunu {
         }
     }
 
-    /** SimpleEnunu音源ZIPを読み込む（モデルはメモリ展開） */
+    /**
+     * SimpleEnunu音源ZIPを読み込む。
+     * .pthモデルは一時ファイルへストリーミング展開してから読み、
+     * ZIP全体・全エントリをメモリに保持しない。vocoderは読み込まない。
+     */
     public static Voicebank load(File zip) throws IOException {
         Enunu.Collected c = Enunu.collect(zip);
         try {
             Voicebank vb = new Voicebank();
             Map<String, byte[]> files = new LinkedHashMap<String, byte[]>();
+            Map<String, Enunu.Item> pthItems =
+                new LinkedHashMap<String, Enunu.Item>();
+            Map<String, String> pthPaths = new HashMap<String, String>();
+            boolean hasVocoder = false;
             for (Enunu.Item it : c.items) {
                 String b = Enunu.baseName(it.path).toLowerCase(Locale.ROOT);
-                if (b.endsWith("_model.pth") || b.endsWith("_model.yaml")
+                if (b.equals("vocoder_model.pth")) { hasVocoder = true; continue; }
+                if (b.endsWith("_model.pth")) {
+                    String prev = pthPaths.get(b);
+                    if (prev == null || it.path.length() < prev.length()) {
+                        pthItems.put(b, it);
+                        pthPaths.put(b, it.path);
+                    }
+                } else if (b.endsWith("_model.yaml")
                         || b.equals("config.yaml") || b.equals("qst.hed")
                         || b.equals("kana2phonemes.table")
                         || b.equals("character.txt")
                         || (b.contains("scaler") && b.endsWith(".npy"))) {
-                    // 同名は浅い階層を優先（先勝ちで、短いパスが来たら差し替え）
+                    // 同名は浅い階層を優先
                     String prev = null;
                     for (String k : files.keySet())
                         if (k.equals(b)) prev = k;
                     if (prev == null || it.path.length() < prev.length())
-                        files.put(b, Enunu.readItem(it, 512 * 1024 * 1024));
+                        files.put(b, Enunu.readItem(it, 64 * 1024 * 1024));
                 }
             }
-            if (!files.containsKey("acoustic_model.pth"))
+            if (!pthItems.containsKey("acoustic_model.pth"))
                 throw new IOException("SimpleEnunu: acoustic_model.pth が"
                     + "見つかりません（" + c.summary() + "）");
-            vb.acoustic = loadPth(files.get("acoustic_model.pth"));
-            if (files.containsKey("duration_model.pth"))
-                vb.duration = loadPth(files.get("duration_model.pth"));
-            if (files.containsKey("timelag_model.pth"))
-                vb.timelag = loadPth(files.get("timelag_model.pth"));
+            vb.acoustic = loadPthItem(pthItems.get("acoustic_model.pth"));
+            if (pthItems.containsKey("duration_model.pth"))
+                vb.duration = loadPthItem(pthItems.get("duration_model.pth"));
+            if (pthItems.containsKey("timelag_model.pth"))
+                vb.timelag = loadPthItem(pthItems.get("timelag_model.pth"));
             vb.configText = text(files.get("config.yaml"));
             vb.acousticYaml = text(files.get("acoustic_model.yaml"));
             vb.durationYaml = text(files.get("duration_model.yaml"));
@@ -1547,11 +1725,32 @@ public class SimpleEnunu {
             vb.outTimelagScale = npy(files, "out_timelag_scaler_scale.npy");
             vb.outAcousticMean = npy(files, "out_acoustic_scaler_mean.npy");
             vb.outAcousticScale = npy(files, "out_acoustic_scaler_scale.npy");
-            if (files.containsKey("vocoder_model.pth"))
+            if (hasVocoder)
                 vb.warnings.add("vocoder(uSFGAN)は未使用、WORLD簡易ボコーダで代替");
             return vb;
         } finally { c.close(); }
     }
+
+    /** .pthエントリを一時ファイルへストリーミング展開して読み込む */
+    static Map<String, Tensor> loadPthItem(Enunu.Item it) throws IOException {
+        File tmp = File.createTempFile("lineunu-model", ".pth");
+        try {
+            InputStream in = it.zip.openStream(it.entry);
+            try {
+                OutputStream out = new BufferedOutputStream(
+                    new FileOutputStream(tmp));
+                try {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                } finally { out.close(); }
+            } finally { in.close(); }
+            return loadPth(tmp);
+        } finally {
+            tmp.delete();
+        }
+    }
+
     static String text(byte[] b) {
         if (b == null) return "";
         String s = new String(b, Charset.forName("UTF-8"));

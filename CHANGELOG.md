@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.4.0-beta.7
+
+- ENUNU（LineUnU）再生時のOOMを修正。大きい重みを
+  half-float保持にし、.pthは一時ファイルへストリーミング
+  展開してstorage単位で変換（ZIP全体・全エントリ・float
+  テンソルの多重コピーを廃止）。vocoderモデルは読み込まず、
+  conv転置キャッシュは小さい重みだけに制限。
+  AndroidManifestにlargeHeap追加。OOM時は対処法付き
+  トースト文言に変更
+- LineUnUボコーダの音質改善。F0・スペクトル包絡・有声
+  ゲイン・非周期性・振幅をフレーム間で補間し、5ms境界の
+  波形不連続と過剰な高域の明るさを低減。mgc c0から振幅
+  包絡を反映、ソフトクリップ＋ピーク0.89正規化。
+  diffusionステップを6→10に増加
+
 ## v1.4.0-beta.6
 
 - LineUnUがSimpleEnunu形式音源（config.yaml＋*_model.pth＋

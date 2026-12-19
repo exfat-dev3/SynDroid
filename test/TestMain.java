@@ -1476,24 +1476,25 @@ public class TestMain {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
             // v1.3.7 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 18 && notes.get(0).version.equals("1.4.0-beta.6")
-                && notes.get(1).version.equals("1.4.0-beta.5")
-                && notes.get(2).version.equals("1.4.0-beta.4")
-                && notes.get(3).version.equals("1.4.0-beta.3")
-                && notes.get(4).version.equals("1.4.0-beta.2")
-                && notes.get(5).version.equals("1.4.0-beta.1")
-                && notes.get(6).version.equals("1.3.7")
-                && notes.get(7).version.equals("1.3.6")
-                && notes.get(8).version.equals("1.3.5")
-                && notes.get(9).version.equals("1.3.4")
-                && notes.get(10).version.equals("1.3.3")
-                && notes.get(11).version.equals("1.3.2")
-                && notes.get(12).version.equals("1.3.1")
-                && notes.get(13).version.equals("1.3")
-                && notes.get(14).version.equals("1.2.1")
-                && notes.get(15).version.equals("1.2")
-                && notes.get(16).version.equals("1.1-pre")
-                && notes.get(17).version.equals("1.0")
+                notes.size() == 19 && notes.get(0).version.equals("1.4.0-beta.7")
+                && notes.get(1).version.equals("1.4.0-beta.6")
+                && notes.get(2).version.equals("1.4.0-beta.5")
+                && notes.get(3).version.equals("1.4.0-beta.4")
+                && notes.get(4).version.equals("1.4.0-beta.3")
+                && notes.get(5).version.equals("1.4.0-beta.2")
+                && notes.get(6).version.equals("1.4.0-beta.1")
+                && notes.get(7).version.equals("1.3.7")
+                && notes.get(8).version.equals("1.3.6")
+                && notes.get(9).version.equals("1.3.5")
+                && notes.get(10).version.equals("1.3.4")
+                && notes.get(11).version.equals("1.3.3")
+                && notes.get(12).version.equals("1.3.2")
+                && notes.get(13).version.equals("1.3.1")
+                && notes.get(14).version.equals("1.3")
+                && notes.get(15).version.equals("1.2.1")
+                && notes.get(16).version.equals("1.2")
+                && notes.get(17).version.equals("1.1-pre")
+                && notes.get(18).version.equals("1.0")
                 && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
                 && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty()
                 && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty()
@@ -1501,9 +1502,9 @@ public class TestMain {
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("1.4.0-beta.6")
-                && ReleaseNotes.VERSION_CODE == 31
-                && ReleaseNotes.text(false).contains("v1.4.0-beta.6")
+                && ReleaseNotes.VERSION_NAME.equals("1.4.0-beta.7")
+                && ReleaseNotes.VERSION_CODE == 32
+                && ReleaseNotes.text(false).contains("v1.4.0-beta.7")
                 && ReleaseNotes.text(false).contains("v1.3.5")
                 && ReleaseNotes.text(false).contains("v1.3.4")
                 && ReleaseNotes.text(false).contains("v1.3.3")
@@ -2400,6 +2401,58 @@ public class TestMain {
                     SimpleEnunu.toPhones(new SimpleEnunu.Voicebank(),
                         sp.notes, 120);
                 float[][] sfeat = SimpleEnunu.phoneFeatures(sph, 120);
+                // 大きいテンソルはhalf-float保持でメモリ半減
+                {
+                    float[] big = new float[100000];
+                    for (int i = 0; i < big.length; i++)
+                        big[i] = (i % 200 - 100) / 37.0f;
+                    SimpleEnunu.Tensor bt = new SimpleEnunu.Tensor(
+                        new int[]{100000}, big);
+                    float[] backHalf = bt.floats();
+                    double maxErr = 0;
+                    for (int i = 0; i < big.length; i++)
+                        maxErr = Math.max(maxErr,
+                            Math.abs(backHalf[i] - big[i]));
+                    check("simpleenunu-half-tensor",
+                        bt.data == null && bt.half != null
+                        && bt.bytes() == 200000 && maxErr < 0.01,
+                        "bytes=" + bt.bytes() + " maxErr=" + maxErr);
+                }
+
+                // ボコーダのフレーム境界が滑らか（不連続比が小さい）
+                {
+                    LineUnu.Engine ve = new LineUnu.Engine();
+                    ve.mgcDim = 60; ve.bapDim = 5;
+                    int fr = 200;
+                    float[][] ac = new float[fr][67];
+                    int[] vm = new int[fr];
+                    String[] vp = new String[fr];
+                    java.util.Random vr = new java.util.Random(7);
+                    for (int f = 0; f < fr; f++) {
+                        for (int d = 0; d < 60; d++)
+                            ac[f][d] = (float) (Math.sin(d * 0.7) * 0.4
+                                + vr.nextGaussian() * 0.05);
+                        ac[f][60] = (float) Math.log(261.6);
+                        ac[f][61] = 1;
+                        vm[f] = 60; vp[f] = "a";
+                    }
+                    double[] vw = LineUnu.vocode(ve, ac, vm, vp);
+                    int hop = LineUnu.SR * LineUnu.FRAME_SHIFT_MS / 1000;
+                    double bSum = 0, aSum = 0; int bCnt = 0;
+                    for (int i = 0; i + 1 < vw.length; i++) {
+                        double d = Math.abs(vw[i + 1] - vw[i]);
+                        aSum += d;
+                        if ((i + 1) % hop == 0) { bSum += d; bCnt++; }
+                    }
+                    double ratio = (bSum / Math.max(1, bCnt))
+                        / (aSum / Math.max(1, vw.length - 1));
+                    double vpeak = 0;
+                    for (double v : vw) vpeak = Math.max(vpeak, Math.abs(v));
+                    check("lineunu-vocode-smooth",
+                        ratio < 1.8 && vpeak <= 0.96 && vw.length > 0,
+                        "ratio=" + ratio + " peak=" + vpeak);
+                }
+
                 check("simpleenunu-features",
                     sph.size() == 3 && "a".equals(sph.get(1).ph)
                     && sfeat[1].length == 112 && sfeat[1][11] == 1

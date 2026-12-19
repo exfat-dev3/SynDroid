@@ -34,6 +34,7 @@ public class SjisZip implements Closeable {
     }
 
     private final RandomAccessFile raf;
+    private final File file;
     public final List<Entry> entries = new ArrayList<Entry>();
 
     private static IOException badZip() {
@@ -43,6 +44,7 @@ public class SjisZip implements Closeable {
     }
 
     public SjisZip(File file) throws IOException {
+        this.file = file;
         raf = new RandomAccessFile(file, "r");
         try {
             parse();
@@ -238,6 +240,46 @@ public class SjisZip implements Closeable {
         } finally {
             inf.end();
         }
+    }
+
+    /**
+     * エントリをストリームで読む（大きいファイル用。全体をメモリに載せない）。
+     * 呼び出し側で必ず閉じること。
+     */
+    public InputStream openStream(Entry e) throws IOException {
+        if ((e.flags & 1) != 0)
+            throw new IOException("パスワード付きZIPには対応していません: " + e.name
+                + " / encrypted ZIP is not supported");
+        byte[] lh;
+        synchronized (this) { lh = readAt(e.localOffset, 30); }
+        if (u32(lh, 0) != 0x04034b50L) throw badZip();
+        final long dataPos = e.localOffset + 30 + u16(lh, 26) + u16(lh, 28);
+        final RandomAccessFile in = new RandomAccessFile(file, "r");
+        in.seek(dataPos);
+        InputStream bounded = new InputStream() {
+            private long remaining = e.compSize;
+            public int read() throws IOException {
+                if (remaining <= 0) return -1;
+                int v = in.read();
+                if (v >= 0) remaining--;
+                return v;
+            }
+            public int read(byte[] b, int off, int len) throws IOException {
+                if (remaining <= 0) return -1;
+                int n = in.read(b, off, (int) Math.min(len, remaining));
+                if (n > 0) remaining -= n;
+                return n;
+            }
+            public void close() throws IOException { in.close(); }
+        };
+        if (e.method == 0) return bounded;
+        if (e.method != 8) {
+            bounded.close();
+            throw new IOException("対応外の圧縮形式です: " + e.name
+                + " / unsupported compression method " + e.method);
+        }
+        return new java.util.zip.InflaterInputStream(
+            bounded, new Inflater(true), 32768);
     }
 
     public void close() {

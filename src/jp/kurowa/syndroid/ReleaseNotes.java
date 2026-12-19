@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 31;
-    public static final String VERSION_NAME = "1.4.0-beta.6";
+    public static final int VERSION_CODE = 32;
+    public static final String VERSION_NAME = "1.4.0-beta.7";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("1.4.0-beta.7",
+            "・ENUNU（LineUnU）再生時のメモリ不足（OOM）を修正: 大きい重みをhalf-floatで保持し、モデルはストリーミングで読み込んでZIP全体や全エントリをメモリに載せないようにした。使わないvocoderモデルは読み込まず、conv転置キャッシュも小さい重みだけに制限。アプリのlargeHeapも有効化。メモリ不足時は対処法付きのトーストを表示\n・LineUnUの音質改善: ボコーダでF0・スペクトル包絡・有声ゲイン・非周期性をフレーム間で滑らかに補間し、5msごとの境界ノイズと過剰な高域の明るさを低減。エネルギー（mgc c0）から振幅の抑揚も反映し、ソフトクリップで歪みを回避。diffusionは10ステップに増加",
+            "\u2022 Fixed out-of-memory errors during ENUNU (LineUnU) playback: large weights are kept in half-float, models are streamed instead of holding the whole ZIP and every entry in memory, the unused vocoder model is no longer loaded, and the conv-transpose cache only keeps small weights. largeHeap is enabled, and out-of-memory errors now show guidance in a toast\n\u2022 Better LineUnU sound: the vocoder smoothly interpolates F0, spectral envelope, voicing gain and aperiodicity between frames, reducing 5 ms boundary noise and excessive brightness. Loudness dynamics from mgc c0 are reflected, soft clipping avoids distortion, and diffusion now uses 10 steps"));
         list.add(new Entry("1.4.0-beta.6",
             "・LineUnUがSimpleEnunu形式音源（config.yaml＋*_model.pth＋qst.hed＋scaler .npy、ONNXなし）に対応: PyTorch .pthをコード実行なしで安全に読み（pickleはテンソル抽出のみ許可リスト方式）、duration→timelag→acoustic（lf0/mgc/bap diffusion/vuv）を純Javaでスマホ単体推論。kana2phonemes.tableの音素化と質問セット言語特徴量、scaler正規化に対応\n・制限（ベータ）: vocoder（uSFGAN）は未使用でWORLD簡易ボコーダ代替、diffusionは高速化のため6ステップ間引き、スタイルは標準固定、言語特徴量の一部（位置系・subphone）は近似のため発音・音質は本家SimpleEnunuと異なる場合あり。推論は重く、数秒のフレーズで数十秒かかることがある。未対応構成は理由をトースト表示。既存ONNX経路はそのまま",
             "\u2022 LineUnU now supports SimpleEnunu voicebanks (config.yaml + *_model.pth + qst.hed + scaler .npy, no ONNX needed): PyTorch .pth files are parsed safely without code execution (allowlist pickle reader extracting tensors only), and duration/timelag/acoustic (lf0, mgc/bap diffusion, vuv) run in pure Java on-device. Includes kana2phonemes phonemization, question-set linguistic features and scaler normalization\n\u2022 Beta limitations: the uSFGAN vocoder is not used (simple WORLD vocoder instead), diffusion is reduced to 6 steps for speed, style is fixed to standard, and some linguistic features (position/subphone) are approximations, so pronunciation and quality may differ from SimpleEnunu. Inference is heavy and a few seconds of singing can take tens of seconds. Unsupported layouts show the reason in a toast. The existing ONNX path is unchanged"));

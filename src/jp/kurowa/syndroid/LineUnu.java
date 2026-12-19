@@ -440,9 +440,13 @@ public class LineUnu {
 
     /**
      * mgc/lf0/vuv/bap → 波形（WORLD方式の簡易ボコーダ）。
+     * フレーム境界の不連続を避けるため、F0・スペクトル包絡・有声ゲイン・
+     * 非周期性をすべてフレーム間で滑らかに補間してから合成する。
      * mgcはメルケプストラムとしてスペクトル包絡に変換し、
      * lf0は対数F0（異常値・欠落時はノート音程で補完）、
      * vuvは有声判定、bapは非周期性（ノイズ量）として使う。
+     * 出力は44100Hz（音源のsample_rateが48kHzでも特徴量はフレーム単位
+     * のため、包絡の周波数軸を出力SRに合わせて展開する）。
      */
     public static double[] vocode(Engine e, float[][] acoustic,
             int[] frameMidi, String[] framePh) {
@@ -450,11 +454,16 @@ public class LineUnu {
         int outDim = frames > 0 ? acoustic[0].length : 0;
         int mgcDim = Math.min(e.mgcDim, Math.max(1, outDim - 2));
         int hop = SR * FRAME_SHIFT_MS / 1000;
-        int fft = 2048, bins = fft / 2 + 1;
-        double[] out = new double[frames * hop + fft];
-        double phase = 0;
-        Random rnd = new Random(12345);
-        double noiseSm = 0;
+        int bins = 1025;
+        if (frames == 0) return new double[0];
+
+        // ---- フレーム特徴の抽出 ----
+        double[] logF0 = new double[frames];
+        double[] voiceGain = new double[frames];
+        double[] noiseAmt = new double[frames];
+        double[] energy = new double[frames];
+        double[][] logEnv = new double[frames][bins];
+        double melMax = 2595 * Math.log10(1 + (SR / 2.0) / 700.0);
         for (int f = 0; f < frames; f++) {
             float[] row = acoustic[f];
             double noteF0 = 440.0 * Math.pow(2, (frameMidi[f] - 69) / 12.0);
@@ -463,72 +472,137 @@ public class LineUnu {
             double f0 = noteF0;
             if (lf0 > 3 && lf0 < 8) {
                 double cand = Math.exp(lf0);
-                // ノート音程から大きく外れたらノート音程を優先（暴走防止）
-                if (cand > noteF0 / 2 && cand < noteF0 * 2) f0 = cand;
+                if (cand > noteF0 / 2 && cand < noteF0 * 2) {
+                    // 予測lf0のずれを譜面音程へ寄せる（近似特徴量の
+                    // 誤差で音程が外れるのを抑え、抑揚は残す）
+                    f0 = noteF0 * Math.pow(cand / noteF0, 0.6);
+                }
             }
-            boolean voiced = vuv > 0.3 && !"pau".equals(framePh[f])
-                && !"cl".equals(framePh[f]);
+            logF0[f] = Math.log(f0);
+            boolean rest = "pau".equals(framePh[f]) || "sil".equals(framePh[f]);
+            boolean cl = "cl".equals(framePh[f]);
+            double vg = Math.max(0, Math.min(1, (vuv - 0.2) / 0.6));
+            if (rest || cl) vg = 0;
+            voiceGain[f] = vg;
             double bap = 0;
             if (e.bapDim > 0 && mgcDim + 2 < outDim) {
                 double sum = 0; int cnt = 0;
-                for (int i = mgcDim + 2; i < Math.min(outDim, mgcDim + 2 + e.bapDim); i++) {
+                for (int i = mgcDim + 2;
+                        i < Math.min(outDim, mgcDim + 2 + e.bapDim); i++) {
                     sum += Math.abs(row[i]); cnt++;
                 }
                 bap = cnt > 0 ? Math.min(1, sum / cnt) : 0;
             }
-            // mgc → スペクトル包絡（簡易: ケプストラムをそのままIDCT的に展開）
-            double[] env = new double[bins];
+            noiseAmt[f] = rest ? 0 : cl ? 0.05
+                : vg > 0.05 ? bap * 0.18 : 0.30;
+            energy[f] = mgcDim > 0 ? row[0] : 0;
+            // mgc → 対数スペクトル包絡（c0はエネルギーとして分離）
             for (int b = 0; b < bins; b++) {
-                double mel = 2595 * Math.log10(1 + (b * (SR / 2.0) / bins) / 700.0);
-                double melMax = 2595 * Math.log10(1 + (SR / 2.0) / 700.0);
+                double freq = b * (SR / 2.0) / (bins - 1);
+                double mel = 2595 * Math.log10(1 + freq / 700.0);
                 double x = mel / melMax * Math.PI;
-                double sum = mgcDim > 0 ? row[0] : 0;
+                double sum = 0;
                 for (int c = 1; c < mgcDim; c++)
                     sum += 2 * row[c] * Math.cos(c * x);
-                env[b] = Math.exp(Math.max(-8, Math.min(4, sum * 0.5)));
-            }
-            // 包絡の正規化（暴走防止）
-            double maxEnv = 0;
-            for (double v : env) maxEnv = Math.max(maxEnv, v);
-            if (maxEnv > 0) for (int b = 0; b < bins; b++) env[b] /= maxEnv;
-
-            int start = f * hop;
-            for (int i = 0; i < hop; i++) {
-                double t = (double) i / hop;
-                double win = 0.5 + 0.5 * Math.cos(Math.PI * (t - 0.5) * 2 * 0.5);
-                double s = 0;
-                if (voiced) {
-                    phase += 2 * Math.PI * f0 / SR;
-                    if (phase > 2 * Math.PI) phase -= 2 * Math.PI;
-                    // 倍音合成（包絡で重み付け）
-                    for (int h = 1; h <= 40; h++) {
-                        double freq = f0 * h;
-                        if (freq > SR / 2.0) break;
-                        int bin = (int) (freq / (SR / 2.0) * bins);
-                        bin = Math.max(0, Math.min(bins - 1, bin));
-                        s += Math.sin(phase * h) * env[bin] / h;
-                    }
-                    s *= 0.5;
-                }
-                // 非周期成分（子音・bap）
-                double noiseAmt = voiced ? bap * 0.3
-                    : ("pau".equals(framePh[f]) ? 0 : 0.35);
-                if (noiseAmt > 0) {
-                    noiseSm = noiseSm * 0.7 + (rnd.nextDouble() * 2 - 1) * 0.3;
-                    s += noiseSm * noiseAmt;
-                }
-                int pos = start + i;
-                if (pos < out.length) out[pos] += s * (0.5 + 0.5 * win);
+                // 高域の過剰な明るさを抑える緩やかな傾斜
+                double tilt = -0.15 * Math.log1p(freq / 5000.0);
+                logEnv[f][b] = Math.max(-8, Math.min(4, sum)) + tilt;
             }
         }
-        // ピーク正規化
+        // ---- フレーム間平滑化（境界不連続・ジッタ対策） ----
+        smooth(logF0, 0.35);
+        smooth(voiceGain, 0.4);
+        smooth(noiseAmt, 0.4);
+        // エネルギー（c0）から振幅包絡: 中央値基準で穏やかに反映
+        double[] sortedE = energy.clone();
+        Arrays.sort(sortedE);
+        double medE = sortedE[frames / 2];
+        double[] amp = new double[frames];
+        for (int f = 0; f < frames; f++)
+            amp[f] = Math.max(0.25, Math.min(1.6,
+                Math.exp((energy[f] - medE) * 0.35)));
+        smooth(amp, 0.3);
+        // 包絡も時間方向に軽く平滑化
+        for (int b = 0; b < bins; b++) {
+            double prev = logEnv[0][b];
+            for (int f = 1; f < frames; f++) {
+                double cur = logEnv[f][b];
+                logEnv[f][b] = prev + (cur - prev) * 0.55;
+                prev = logEnv[f][b];
+            }
+        }
+
+        // ---- 合成（フレーム間を線形補間） ----
+        double[] out = new double[frames * hop + hop];
+        double phase = 0;
+        Random rnd = new Random(12345);
+        double noiseSm = 0;
+        double[] env = new double[bins];
+        for (int f = 0; f < frames; f++) {
+            int f1 = Math.min(frames - 1, f + 1);
+            for (int i = 0; i < hop; i++) {
+                double t = (double) i / hop;
+                double lf = logF0[f] + (logF0[f1] - logF0[f]) * t;
+                double f0 = Math.exp(lf);
+                double vg = voiceGain[f]
+                    + (voiceGain[f1] - voiceGain[f]) * t;
+                double na = noiseAmt[f]
+                    + (noiseAmt[f1] - noiseAmt[f]) * t;
+                double am = amp[f] + (amp[f1] - amp[f]) * t;
+                double s = 0;
+                if (vg > 0.001) {
+                    phase += 2 * Math.PI * f0 / SR;
+                    if (phase > 2 * Math.PI * 1024)
+                        phase %= 2 * Math.PI;
+                    // 補間した包絡を倍音位置で引く
+                    for (int h = 1; h <= 48; h++) {
+                        double freq = f0 * h;
+                        if (freq > SR / 2.0 - 100) break;
+                        double binPos = freq / (SR / 2.0) * (bins - 1);
+                        int b0 = (int) binPos;
+                        double bt = binPos - b0;
+                        double le0 = logEnv[f][b0]
+                            + (logEnv[f1][b0] - logEnv[f][b0]) * t;
+                        double le1 = logEnv[f][Math.min(bins - 1, b0 + 1)]
+                            + (logEnv[f1][Math.min(bins - 1, b0 + 1)]
+                               - logEnv[f][Math.min(bins - 1, b0 + 1)]) * t;
+                        double envV = Math.exp(le0 + (le1 - le0) * bt);
+                        s += Math.sin(phase * h) * envV;
+                    }
+                    s *= 0.42 * vg * am;
+                }
+                if (na > 0.001) {
+                    noiseSm = noiseSm * 0.82
+                        + (rnd.nextDouble() * 2 - 1) * 0.18;
+                    s += noiseSm * na * am;
+                }
+                out[f * hop + i] = s;
+            }
+        }
+        // ソフトクリップ＋ピーク正規化（0.89上限）
         double peak = 0;
         for (double v : out) peak = Math.max(peak, Math.abs(v));
-        if (peak > 0.95) {
-            double g = 0.95 / peak;
-            for (int i = 0; i < out.length; i++) out[i] *= g;
+        double g = peak > 0.89 ? 0.89 / peak : 1.0;
+        for (int i = 0; i < out.length; i++) {
+            double v = out[i] * g;
+            out[i] = Math.tanh(v * 1.1) / Math.tanh(1.1) * 0.95;
         }
         int trim = Math.min(out.length, frames * hop + hop);
         return Arrays.copyOf(out, trim);
+    }
+
+    /** 指数平滑化（前後2回で位相遅れを抑える） */
+    private static void smooth(double[] a, double alpha) {
+        if (a.length < 2) return;
+        double prev = a[0];
+        for (int i = 1; i < a.length; i++) {
+            prev = prev + (a[i] - prev) * alpha;
+            a[i] = prev;
+        }
+        prev = a[a.length - 1];
+        for (int i = a.length - 2; i >= 0; i--) {
+            prev = prev + (a[i] - prev) * alpha;
+            a[i] = prev;
+        }
     }
 }

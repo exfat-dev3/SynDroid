@@ -2546,6 +2546,12 @@ public class NoteEditActivity extends Activity {
     }
     int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density); }
     static String errMsg(Throwable e) {
+        if (e instanceof OutOfMemoryError)
+            return L("メモリ不足です。大きい音源や長い曲はメモリを多く"
+                + "使います。短いフレーズで試すか、他のアプリを閉じて"
+                + "からもう一度お試しください",
+                "Out of memory. Large voicebanks and long songs need "
+                + "more memory; try a shorter phrase or close other apps");
         return e.getMessage() != null ? e.getMessage()
             : e.getClass().getSimpleName();
     }
