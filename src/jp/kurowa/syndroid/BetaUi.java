@@ -56,9 +56,9 @@ public class BetaUi {
             .setTitle(L("前回、問題が発生しました", "Something went wrong last time"))
             .setMessage(L("ごめんなさい。前回の終了時に編集中の内容は自動保存してあります。"
                 + "スタート画面の「前回の編集を復元」から戻せます。\n\n"
-                + "これはベータ版です。同じ操作で繰り返す場合は、その操作を避けてください。",
+                + "同じ操作で繰り返す場合は、その操作を避けてください。",
                 "Sorry about that. Your edits were autosaved before closing; "
-                + "restore them from the start screen.\n\nThis is a beta build. "
+                + "restore them from the start screen.\n\n"
                 + "If the same action keeps failing, please avoid it for now."))
             .setPositiveButton(L("わかった", "OK"), null)
             .show();

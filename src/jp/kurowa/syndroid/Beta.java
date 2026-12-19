@@ -522,12 +522,15 @@ public class Beta {
                 {"How do I export my song?",
                  "Use the export menu to write a WAV file. "
                  + "Save the project separately if you want to edit it later."},
-                {"What is ENUNU support?",
-                 "ENUNU voicebanks are AI singing models. SynDroid recognizes "
-                 + "packages containing enuconfig.yaml and ONNX models and "
-                 + "runs inference on the phone itself. Results may differ "
-                 + "from the PC version, and large models need free storage "
-                 + "and memory."},
+                {"What is ENUNU support (LineUnU)?",
+                 "LineUnU is a beta feature: ENUNU voicebanks are AI "
+                 + "singing models, and SynDroid runs inference on the "
+                 + "phone itself (ONNX and SimpleEnunu .pth packages). "
+                 + "It is only used when an ENUNU voicebank is selected. "
+                 + "Quality may differ from the PC version, inference is "
+                 + "slow (tens of seconds for a few seconds of singing), "
+                 + "and only some voicebank/model layouts are supported. "
+                 + "Large models need free storage and memory."},
                 {"My lyrics are not sung correctly.",
                  "Enter lyrics in hiragana, one syllable per note. "
                  + "Katakana or romaji may not match the voicebank's aliases."},
@@ -535,10 +538,11 @@ public class Beta {
                  "Long songs and large voicebanks use a lot of memory. "
                  + "Try a shorter section, close other apps, and make sure "
                  + "the device has free storage space."},
-                {"Is this a beta version?",
-                 "Yes. Features may change and projects may not always open "
-                 + "in future versions, so keep backups of important songs "
-                 + "(exported WAV files and saved projects)."}
+                {"Is this a stable version?",
+                 "Yes, v2.0.0 is a stable release. Only ENUNU support "
+                 + "(LineUnU) is a beta feature. Still, keep backups of "
+                 + "important songs (exported WAV files and saved "
+                 + "projects)."}
             };
         }
         return new String[][] {
@@ -555,11 +559,13 @@ public class Beta {
              "書き出しメニューからWAVファイルに書き出せます。"
              + "あとで編集し直したい場合は、プロジェクトの保存も別途"
              + "行ってください。"},
-            {"ENUNU対応とは何ですか？",
-             "ENUNU音源はAI歌唱モデルです。SynDroidは enuconfig.yaml と "
-             + "ONNXモデルを含むパッケージを認識し、スマホ単体で推論します。"
-             + "PC版と結果が異なる場合があり、大きいモデルでは空き容量と"
-             + "メモリが必要です。"},
+            {"ENUNU対応（LineUnU）とは何ですか？",
+             "LineUnUはベータ機能です。ENUNU音源はAI歌唱モデルで、"
+             + "SynDroidはスマホ単体で推論します（ONNX形式とSimpleEnunu形式"
+             + "の.pthモデルに対応）。ENUNU音源を選んだときだけ使われます。"
+             + "音質はPC版と異なる場合があり、推論は重く数秒のフレーズで"
+             + "数十秒かかることがあります。対応音源・モデル構成にも制限が"
+             + "あり、大きいモデルでは空き容量とメモリが必要です。"},
             {"歌詞どおりに歌ってくれません。",
              "歌詞はひらがなで、1ノートに1音節入れてください。"
              + "カタカナやローマ字だと音源のエイリアスと合わないことが"
@@ -568,11 +574,10 @@ public class Beta {
              "長い曲や大きい音源はメモリを多く使います。短い範囲で試す、"
              + "他のアプリを閉じる、端末の空き容量を確保する、などを"
              + "試してください。"},
-            {"ベータ版の注意点はありますか？",
-             "ベータ版のため、機能が変わったり、今後のバージョンで"
-             + "プロジェクトが開けなくなったりする可能性があります。"
-             + "大事な曲は書き出したWAVと保存したプロジェクトの両方で"
-             + "バックアップしておいてください。"}
+            {"正式版（Stable）ですか？",
+             "はい、v2.0.0は正式版です。ベータ機能なのはENUNU対応"
+             + "（LineUnU）だけです。大事な曲は書き出したWAVと保存した"
+             + "プロジェクトの両方でバックアップしておくと安心です。"}
         };
     }
 }

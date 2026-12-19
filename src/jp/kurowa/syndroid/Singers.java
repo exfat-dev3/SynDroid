@@ -22,7 +22,7 @@ public class Singers {
         public long sizeBytes = 0;  // ZIP容量
         public String label(boolean en) {
             if (builtin) return en ? "Built-in Voice" : "内蔵ボイス";
-            if (enunu) return name + (en ? " [ENUNU / LineUnU]" : " [ENUNU・LineUnU]");
+            if (enunu) return name + (en ? " [ENUNU / LineUnU (beta feature)]" : " [ENUNU・LineUnU（ベータ機能）]");
             return name + " (" + aliasCount + (en ? " samples)" : "音)");
         }
     }

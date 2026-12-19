@@ -586,8 +586,8 @@ public class NoteEditActivity extends Activity {
                     runOnUiThread(new Runnable() { public void run() {
                         if (seq != singerLoadSeq) return;
                         refreshBankLabel();
-                        setStatus(L("LineUnU（ENUNU・スマホ単体推論）: ",
-                            "LineUnU (ENUNU, on-device): ") + singerName);
+                        setStatus(L("LineUnU（ベータ機能・ENUNUスマホ単体推論）: ",
+                            "LineUnU (beta feature, ENUNU on-device): ") + singerName);
                     } });
                 } catch (final Throwable e) {
                     if (seq != singerLoadSeq) return;
@@ -1818,8 +1818,8 @@ public class NoteEditActivity extends Activity {
             // 試験運用機能: フラグONのときだけツールメニューに現れる
             if (AppUi.expEnabled(this, Experimental.FLAG_RANDOM_NOTES))
                 m.add(0, 86, 3, Strings.expRandomNotes);
-            SubMenu beta = m.addSubMenu(L("ベータ機能", "Beta Features"));
-            beta.add(0, 3000, 0, L("LineUnU（ENUNU推論）", "LineUnU (ENUNU inference)")
+            SubMenu beta = m.addSubMenu(L("追加機能", "More Features"));
+            beta.add(0, 3000, 0, L("LineUnU（ベータ機能・ENUNU推論）", "LineUnU (beta feature, ENUNU inference)")
                 + (useLineUnu ? " ✓" : ""));
             beta.add(0, 3001, 1, L("コード進行ガイド…", "Chord Progression Guide…"));
             beta.add(0, 3002, 2, L("メロディ自動生成…", "Generate Melody…"));
@@ -5429,8 +5429,8 @@ public class NoteEditActivity extends Activity {
         moreButton(form, L("ズームリセット", "Reset Zoom"), 2224);
         moreButton(form, L("全体フィット表示", "Fit All"), 2225);
         moreButton(form, L("ピッチカーブ表示切替", "Toggle Pitch Curve"), 53);
-        omHeader(form, L("ベータ機能", "Beta Features"));
-        moreButton(form, L("LineUnU（ENUNU推論）", "LineUnU (ENUNU inference)"), 3000);
+        omHeader(form, L("追加機能", "More Features"));
+        moreButton(form, L("LineUnU（ベータ機能・ENUNU推論）", "LineUnU (beta feature, ENUNU inference)"), 3000);
         moreButton(form, L("コード進行ガイド…", "Chord Progression Guide…"), 3001);
         moreButton(form, L("メロディ自動生成…", "Generate Melody…"), 3002);
         moreButton(form, L("かなクイック入力…", "Kana Quick Input…"), 3003);
@@ -5444,7 +5444,7 @@ public class NoteEditActivity extends Activity {
         moreButton(form, L("シンガー試聴", "Preview Singer"), 3011);
         moreButton(form, L("設定の書き出し/読み込み…", "Export/Import Settings…"), 3012);
         moreButton(form, L("文字サイズ…", "Text Size…"), 3013);
-        omHeader(form, L("ベータ機能2", "Beta Features 2"));
+        omHeader(form, L("追加機能2", "More Features 2"));
         moreButton(form, L("ハーモニー自動生成…", "Auto Harmony…"), 3100);
         moreButton(form, L("アルペジオ生成…", "Arpeggio…"), 3101);
         moreButton(form, L("リズムパターン…", "Rhythm Pattern…"), 3102);
@@ -6795,10 +6795,16 @@ public class NoteEditActivity extends Activity {
         Singers.Singer info = Singers.findById(this, singerId);
         boolean enunuSinger = info != null && info.enunu;
         StringBuilder sb = new StringBuilder();
-        sb.append(L("LineUnUは、ENUNU音源形式（enuconfig.yaml＋ONNXモデル）に対応する"
-            + "スマホ単体推論エンジンです。PCやサーバーは不要で、通信も行いません。\n\n",
-            "LineUnU is an on-device inference engine for ENUNU voicebanks "
-            + "(enuconfig.yaml + ONNX models). No PC, server or network needed.\n\n"));
+        sb.append(L("LineUnU（ベータ機能）は、ENUNU音源形式（ONNXモデル／"
+            + "SimpleEnunu形式の.pthモデル）に対応するスマホ単体推論エンジンです。"
+            + "PCやサーバーは不要で、通信も行いません。ENUNU音源を選んだときだけ"
+            + "使われ、通常のUTAU音源や内蔵ボイスはデフォルトエンジン"
+            + "LiSyn (Fave) で歌います。\n\n",
+            "LineUnU (beta feature) is an on-device inference engine for "
+            + "ENUNU voicebanks (ONNX models / SimpleEnunu .pth models). "
+            + "No PC, server or network needed. It is only used when an "
+            + "ENUNU voicebank is selected; UTAU voicebanks and the "
+            + "built-in voice use the default LiSyn (Fave) engine.\n\n"));
         if (enunuSinger && lineUnuEngine != null) {
             sb.append(L("現在の音源: ", "Current voicebank: "))
                 .append(info.name).append("\n");
@@ -6824,13 +6830,17 @@ public class NoteEditActivity extends Activity {
                 + "automatically.\nWithout one, the built-in voice and UTAU "
                 + "voicebanks work as before."));
         }
-        sb.append(L("\n\nベータ版の注意: 実ENUNU音源での発音品質は未検証です。"
-            + "未対応のモデル構成ではエラーを表示します（無音にはなりません）。",
-            "\n\nBeta note: singing quality with real ENUNU voicebanks is "
-            + "unverified. Unsupported model layouts show an error instead "
-            + "of silence."));
+        sb.append(L("\n\nベータ機能の制限: 音質は本家ENUNU/SimpleEnunuと"
+            + "異なる場合があり、推論は重く数秒のフレーズで数十秒かかることが"
+            + "あります。対応音源・モデル構成にも制限があり、未対応の構成では"
+            + "エラーを表示します（無音にはなりません）。",
+            "\n\nBeta feature limits: quality may differ from the original "
+            + "ENUNU/SimpleEnunu, inference is heavy (a few seconds of "
+            + "singing can take tens of seconds), and only some voicebank/"
+            + "model layouts are supported; unsupported layouts show an "
+            + "error instead of silence."));
         AlertDialog.Builder b = new AlertDialog.Builder(this)
-            .setTitle("LineUnU")
+            .setTitle(L("LineUnU（ベータ機能）", "LineUnU (beta feature)"))
             .setMessage(sb.toString())
             .setPositiveButton(L("閉じる", "Close"), null);
         if (enunuSinger && lineUnuEngine != null) {

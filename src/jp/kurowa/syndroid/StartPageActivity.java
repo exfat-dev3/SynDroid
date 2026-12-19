@@ -107,14 +107,14 @@ public class StartPageActivity extends Activity {
         });
         titleCol.addView(title);
         titleCol.addView(sub);
-        TextView betaLabel = new TextView(this);
-        betaLabel.setText(Strings.en
-            ? "Beta build — features may change"
-            : "ベータ版 — 仕様が変わることがあります");
-        betaLabel.setTextColor(0xFFB26A00);
-        betaLabel.setTextSize(12);
-        betaLabel.setTypeface(Typeface.DEFAULT_BOLD);
-        titleCol.addView(betaLabel);
+        TextView stableLabel = new TextView(this);
+        stableLabel.setText(Strings.en
+            ? "Stable"
+            : "Stable（正式版）");
+        stableLabel.setTextColor(0xFF3A7BD5);
+        stableLabel.setTextSize(12);
+        stableLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        titleCol.addView(stableLabel);
         header.addView(titleCol);
         root.addView(header);
 

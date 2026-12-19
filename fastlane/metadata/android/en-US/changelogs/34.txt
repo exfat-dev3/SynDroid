@@ -1,0 +1,1 @@
+SynDroid v2.0.0 is now a stable release: Omakase auto-tune, 50 editing features, refreshed UI, bottom tabs, pitch patterns, accompaniment/mixer, harmony, USTX import and more. ENUNU support (LineUnU) is a beta feature.
