@@ -163,6 +163,85 @@ public class NoteEditActivity extends Activity {
             } }).start();
         } catch (Exception ignored) {}
     }
+    // ---------- 画面サイズ変更・再生成対策 ----------
+    @Override public void onConfigurationChanged(
+            android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // configChanges指定でActivityは再生成されない。編集中状態はそのまま。
+        // ドラッグ中でも壊れないよう、表示だけ再レイアウト・再描画する。
+        if (roll != null) { roll.requestLayout(); roll.invalidate(); }
+        if (bendLane != null) bendLane.invalidate();
+        if (partsView != null) partsView.invalidate();
+    }
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        try {
+            // 再生成されても編集中プロジェクトを丸ごと戻せるようにする
+            out.putByteArray("stateProject", Sdp.toZip(toProjectData()));
+        } catch (Exception ignored) {}
+        out.putBoolean("stateDirty", dirty);
+        out.putInt("stateSelected", selected != null ? notes.indexOf(selected) : -1);
+        int[] multi = new int[multiSelection.size()];
+        int mi = 0;
+        for (Note n : multiSelection) multi[mi++] = notes.indexOf(n);
+        out.putIntArray("stateMulti", multi);
+        out.putInt("stateTool", currentTool);
+        out.putDouble("statePlayhead", playheadBeat);
+        out.putBoolean("stateLoop", loop);
+        if (roll != null) {
+            out.putDouble("stateBeatOffset", roll.beatOffset);
+            out.putDouble("stateTopMidi", roll.topMidi);
+            out.putDouble("stateZoomX", roll.zoomX);
+            out.putDouble("stateZoomY", roll.zoomY);
+        }
+        if (bpmField != null) out.putString("stateBpm", bpmField.getText().toString());
+        if (lyricField != null) out.putString("stateLyric", lyricField.getText().toString());
+        if (flagsField != null) out.putString("stateFlags", flagsField.getText().toString());
+        // オートセーブにも確実に残す（プロセスごと落ちた場合の保険）
+        handler.removeCallbacks(autosaveRunnable);
+        writeAutosaveNow();
+    }
+    void restoreInstanceState(Bundle saved) {
+        try {
+            Sdp.ProjectData p = Sdp.parse(saved.getByteArray("stateProject"));
+            applyProjectData(p, true);   // 自動保存は消さない
+        } catch (Exception e) {
+            setStatus(Strings.projectOpenFail(e.getMessage()));
+            return;
+        }
+        dirty = saved.getBoolean("stateDirty", dirty);
+        int sel = saved.getInt("stateSelected", -1);
+        selected = sel >= 0 && sel < notes.size() ? notes.get(sel) : null;
+        multiSelection.clear();
+        int[] multi = saved.getIntArray("stateMulti");
+        if (multi != null) for (int idx : multi)
+            if (idx >= 0 && idx < notes.size()) multiSelection.add(notes.get(idx));
+        currentTool = saved.getInt("stateTool", TOOL_NOTE);
+        updateToolButtons();
+        playheadBeat = saved.getDouble("statePlayhead", 0);
+        loop = saved.getBoolean("stateLoop", false);
+        updateLoopButton();
+        if (roll != null) {
+            roll.beatOffset = saved.getDouble("stateBeatOffset", 0);
+            roll.topMidi = saved.getDouble("stateTopMidi", 72);
+            roll.zoomX = saved.getDouble("stateZoomX", 1);
+            roll.zoomY = saved.getDouble("stateZoomY", 1);
+        }
+        String bpmText = saved.getString("stateBpm");
+        if (bpmText != null && bpmField != null) {
+            bpmField.setText(bpmText); lastBpmText = bpmText;
+        }
+        syncFields();
+        String lyric = saved.getString("stateLyric");
+        if (lyric != null && lyricField != null) lyricField.setText(lyric);
+        String flags = saved.getString("stateFlags");
+        if (flags != null && flagsField != null) flagsField.setText(flags);
+        updateTimeLabel(); updateSongInfo(); updateUndoButtons();
+        if (roll != null) roll.invalidate();
+        if (bendLane != null) bendLane.invalidate();
+        if (partsView != null) partsView.invalidate();
+        if (dirty) scheduleAutosave();
+    }
     @Override protected void onPause() {
         super.onPause();
         handler.removeCallbacks(autosaveRunnable);
@@ -228,6 +307,10 @@ public class NoteEditActivity extends Activity {
     double trackVolume = 1.0;
     boolean propertyPanelOpen = false;
     boolean laneOpen = true;
+    int partsHeightDp = 56;   // パート画面の高さ（ハンドルで変更、保存）
+    int laneHeightDp = 60;    // 表現レーンの高さ（ハンドルで変更、保存）
+    LinearLayout trackRowView;
+    View laneHandleView;
     View drawerScrim;
     HorizontalScrollView editScroll;
     int laneMode = 1;          // 0=DYN 1=PITD 2=VEL
@@ -341,6 +424,10 @@ public class NoteEditActivity extends Activity {
         loadGodSettings();
         selected = null;
         buildUi();
+        if (saved != null && saved.getByteArray("stateProject") != null) {
+            restoreInstanceState(saved);
+            return;
+        }
         Intent intent = getIntent();
         String sdpFile = intent != null ? intent.getStringExtra("sdpFile") : null;
         autosaveRestorePending = intent != null
@@ -644,6 +731,8 @@ public class NoteEditActivity extends Activity {
         fx.breath = p.getBoolean("fxBreath", false);
         themeIndex = p.getInt("themeIndex", 0);
         laneOpen = p.getBoolean("laneOpen", true);
+        partsHeightDp = Math.max(28, Math.min(240, p.getInt("partsHeightDp", 56)));
+        laneHeightDp = Math.max(32, Math.min(200, p.getInt("laneHeightDp", 60)));
         noteColorTheme = p.getInt("noteColorTheme", 0);
         showBarNumbers = p.getBoolean("showBarNumbers", true);
         showNoteNames = p.getBoolean("showNoteNames", true);
@@ -683,6 +772,8 @@ public class NoteEditActivity extends Activity {
             .putBoolean("trackMuted", trackMuted)
             .putFloat("trackVolume", (float) trackVolume)
             .putInt("laneMode", laneMode)
+            .putInt("partsHeightDp", partsHeightDp)
+            .putInt("laneHeightDp", laneHeightDp)
             .apply();
     }
     void applyDisplaySettings() {
@@ -897,7 +988,7 @@ public class NoteEditActivity extends Activity {
         trackRow.addView(volBar);
         partsView = new PartsView(this);
         trackRow.addView(partsView, new LinearLayout.LayoutParams(
-            0, dp(34), 1f));
+            0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         Button panelBtn = btn(L("プロパティ", "Properties"),
             new View.OnClickListener() {
                 public void onClick(View v) {
@@ -905,8 +996,11 @@ public class NoteEditActivity extends Activity {
                 }
             });
         trackRow.addView(panelBtn);
+        trackRowView = trackRow;
         root.addView(trackRow, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(partsHeightDp)));
+        root.addView(makeResizeHandle(true), new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(18)));
 
         // ===== 中央: ピアノロール（主役）＋右浮遊ツール列 =====
         roll = new RollView(this);
@@ -985,9 +1079,12 @@ public class NoteEditActivity extends Activity {
         bendScroll.addView(bendHeader);
         root.addView(bendScroll, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+        laneHandleView = makeResizeHandle(false);
+        root.addView(laneHandleView, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(16)));
         bendLane = new BendLaneView(this);
         root.addView(bendLane, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(60)));
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(laneHeightDp)));
         applyLaneVisibility(laneToggle);
 
         // ===== 編集行（ノート選択時のみ表示） =====
@@ -1070,9 +1167,76 @@ public class NoteEditActivity extends Activity {
         updateUndoButtons();
         updateSongInfo();
     }
+    /** パート画面/レーン境界のドラッグハンドル（中央≡ピル、ダブルタップで標準高さ） */
+    View makeResizeHandle(final boolean parts) {
+        TextView handle = new TextView(this);
+        handle.setText("≡");
+        handle.setTextSize(13);
+        handle.setGravity(Gravity.CENTER);
+        handle.setTextColor(darkTheme() ? 0xFFBDBDBD : 0xFF757575);
+        handle.setBackgroundColor(themeBarColor());
+        handle.setContentDescription(parts
+            ? L("パート画面の高さを変更", "Resize parts view")
+            : L("レーンの高さを変更", "Resize lane"));
+        final float[] startY = new float[1];
+        final int[] startH = new int[1];
+        final long[] lastTap = new long[1];
+        handle.setOnTouchListener(new View.OnTouchListener() {
+            public boolean onTouch(View v, MotionEvent ev) {
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN: {
+                        long now = System.currentTimeMillis();
+                        if (now - lastTap[0] < 350) {
+                            if (parts) partsHeightDp = 56; else laneHeightDp = 60;
+                            applyPaneHeights(); saveGodSettings();
+                            lastTap[0] = 0;
+                            return true;
+                        }
+                        lastTap[0] = now;
+                        startY[0] = ev.getRawY();
+                        startH[0] = parts ? partsHeightDp : laneHeightDp;
+                        return true;
+                    }
+                    case MotionEvent.ACTION_MOVE: {
+                        float density = getResources().getDisplayMetrics().density;
+                        int delta = Math.round((ev.getRawY() - startY[0]) / density);
+                        if (parts) partsHeightDp =
+                            Math.max(28, Math.min(240, startH[0] + delta));
+                        else laneHeightDp =
+                            Math.max(32, Math.min(200, startH[0] + delta));
+                        applyPaneHeights();
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        saveGodSettings();
+                        return true;
+                }
+                return false;
+            }
+        });
+        return handle;
+    }
+    void applyPaneHeights() {
+        if (trackRowView != null) {
+            ViewGroup.LayoutParams lp = trackRowView.getLayoutParams();
+            lp.height = dp(partsHeightDp);
+            trackRowView.setLayoutParams(lp);
+        }
+        if (bendLane != null) {
+            ViewGroup.LayoutParams lp = bendLane.getLayoutParams();
+            lp.height = dp(laneHeightDp);
+            bendLane.setLayoutParams(lp);
+            bendLane.invalidate();
+        }
+        if (partsView != null) partsView.invalidate();
+        if (roll != null) roll.invalidate();
+    }
     void applyLaneVisibility(Button toggle) {
         if (bendLane != null)
             bendLane.setVisibility(laneOpen ? View.VISIBLE : View.GONE);
+        if (laneHandleView != null)
+            laneHandleView.setVisibility(laneOpen ? View.VISIBLE : View.GONE);
         if (toggle != null)
             toggle.setText(L("レーン", "Lane") + (laneOpen ? " ▼" : " ▲"));
     }
@@ -4712,7 +4876,41 @@ public class NoteEditActivity extends Activity {
                 cv.drawRoundRect(new RectF(x1 + 1, dp(5), Math.max(x1 + dp(14), x2 - 1),
                     getHeight() - dp(5)), 6, 6, paint);
                 paint.setColor(0xFF880E4F);
-                cv.drawText("Part " + index, x1 + dp(5), getHeight() / 2f + dp(3), paint);
+                float labelY = getHeight() > dp(72)
+                    ? dp(16) : getHeight() / 2f + dp(3);
+                cv.drawText("Part " + index, x1 + dp(5), labelY, paint);
+                // 高いときはピッチ概形（ノートの音程の折れ線）を描く
+                if (getHeight() > dp(56)) {
+                    int lo = 127, hi = 0;
+                    for (Note n : notes)
+                        if (n.beat >= phrase[0] && n.beat < phrase[1]) {
+                            lo = Math.min(lo, n.midi); hi = Math.max(hi, n.midi);
+                        }
+                    if (hi >= lo) {
+                        if (hi == lo) { hi++; lo--; }
+                        float top = dp(22), bottom = getHeight() - dp(8);
+                        paint.setColor(0xFFC2185B);
+                        paint.setStrokeWidth(Math.max(2, dp(2)));
+                        float prevX = -1, prevY = 0;
+                        List<Note> sorted = new ArrayList<Note>(notes);
+                        Collections.sort(sorted, new Comparator<Note>() {
+                            public int compare(Note a, Note b) {
+                                return Double.compare(a.beat, b.beat);
+                            }
+                        });
+                        for (Note n : sorted) {
+                            if (n.beat < phrase[0] || n.beat >= phrase[1]) continue;
+                            float nx1 = (float) (n.beat / total * w);
+                            float nx2 = (float) ((n.beat + n.len) / total * w);
+                            float ny = bottom - (n.midi - lo)
+                                / (float) (hi - lo) * (bottom - top);
+                            if (prevX >= 0) cv.drawLine(prevX, prevY, nx1, ny, paint);
+                            cv.drawLine(nx1, ny, Math.max(nx1 + 2, nx2), ny, paint);
+                            prevX = Math.max(nx1 + 2, nx2); prevY = ny;
+                        }
+                        paint.setStrokeWidth(1);
+                    }
+                }
                 index++;
             }
             // 再生ヘッド

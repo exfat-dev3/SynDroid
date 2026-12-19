@@ -101,7 +101,25 @@ public class SingerMakerActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         Strings.load(this);
+        if (saved != null) listIndex = saved.getInt("stateListIndex", 1);
+        currentList = listIndex == 0 ? LIST_VOWELS
+            : listIndex == 2 ? LIST_FULL : LIST_BASIC;
         buildUi();
+        if (saved != null && nameField != null) {
+            String n = saved.getString("stateName");
+            if (n != null) nameField.setText(n);
+        }
+    }
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        // 録音済み下書きはファイル保存済み。名前とリスト選択も戻せるようにする
+        out.putInt("stateListIndex", listIndex);
+        if (nameField != null)
+            out.putString("stateName", nameField.getText().toString());
+    }
+    @Override public void onConfigurationChanged(
+            android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);   // 再生成なし、状態そのまま
     }
 
     void buildUi() {

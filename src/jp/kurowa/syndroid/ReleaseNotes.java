@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 20;
-    public static final String VERSION_NAME = "1.3.2";
+    public static final int VERSION_CODE = 21;
+    public static final String VERSION_NAME = "1.3.3";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("1.3.3",
+            "・画面サイズ変更（ウィンドウリサイズ・回転）で編集中の変更が破棄される不具合を修正: Activityを再生成しない設定にし、万一再生成されてもプロジェクト・選択・スクロール/ズーム・再生ヘッド等を復元。シンガーメーカー/スタート画面も同様\n・パート画面とピアノロールの境界にドラッグハンドル（≡）を追加: 上下ドラッグでパート画面の高さを変更（ダブルタップで標準に戻る、設定は保存）。大きくするとピッチ概形も表示。表現レーン境界にも同様のハンドル",
+            "• Fixed edits being discarded on window resize/rotation: activities no longer recreate on configuration changes, and project/selection/scroll/zoom/playhead are restored even if recreated. Singer Maker and start page too\n• Drag handle (≡) between the parts view and piano roll: drag to resize the parts view (double-tap resets, height is saved); taller view shows a pitch outline. Same handle for the expression lane"));
         list.add(new Entry("1.3.2",
             "・UI整理: 横画面でピアノロールが主役になるレイアウトに（上部1段統合、トラック＋パート帯を薄く統合、ツールは右側の浮遊縦ボタン列）\n・右プロパティパネルはデフォルト閉じのオーバーレイドロワーに、下部編集行はノート選択時のみ表示、ステータスは1行に\n・表現レーンは高さを抑えて折りたたみ可能に\n・ピアノロールの最小行高を保証（横画面で潰れない）\n・生成り（ベージュ基調＋青ノート）テーマを追加、歌詞ラベルをノート上に読みやすく表示",
             "• UI cleanup: the piano roll now dominates in landscape (single top bar, slim track+parts strip, floating vertical tool buttons on the right)\n• Property panel is now a closed-by-default overlay drawer; the bottom edit row appears only when a note is selected; one-line status\n• Shorter, collapsible expression lane\n• Minimum piano-roll row height so it never crushes in landscape\n• New beige theme with blue notes; lyric labels drawn readably above notes"));
