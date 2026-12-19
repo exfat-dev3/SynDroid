@@ -324,7 +324,7 @@ public class SingerMakerActivity extends Activity {
                 if (pendingLyric != null) startRecording(pendingLyric);
             } else {
                 setStatus(Strings.micDenied);
-                AppToast.showLong(this, Strings.micDenied);
+                AppToast.showError(this, Strings.micDenied);
             }
             pendingLyric = null;
         }
@@ -335,7 +335,7 @@ public class SingerMakerActivity extends Activity {
             AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
         if (minBuf <= 0) {
             setStatus(Strings.micUnavailable);
-            AppToast.showLong(this, Strings.micUnavailable);
+            AppToast.showError(this, Strings.micUnavailable);
             return;
         }
         try {
@@ -344,14 +344,14 @@ public class SingerMakerActivity extends Activity {
                 Math.max(minBuf, SR));
         } catch (Exception e) {
             setStatus(Strings.micUnavailable);
-            AppToast.showLong(this, Strings.micUnavailable);
+            AppToast.showError(this, Strings.micUnavailable);
             return;
         }
         if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
             try { recorder.release(); } catch (Exception ignored) {}
             recorder = null;
             setStatus(Strings.micUnavailable);
-            AppToast.showLong(this, Strings.micUnavailable);
+            AppToast.showError(this, Strings.micUnavailable);
             return;
         }
         recording = true;
@@ -401,6 +401,7 @@ public class SingerMakerActivity extends Activity {
         if (pcm.length < SR / 5) {   // 0.1秒未満は保存しない
             refreshRow(lyric);
             setStatus(Strings.micUnavailable);
+            AppToast.showError(this, Strings.micUnavailable);
             return;
         }
         int frames = pcm.length / 2;
@@ -420,6 +421,7 @@ public class SingerMakerActivity extends Activity {
                 lyric, est.leftMs, est.preutteranceMs, est.overlapMs));
         } catch (IOException e) {
             setStatus(String.valueOf(e.getMessage()));
+            AppToast.showError(this, String.valueOf(e.getMessage()));
         }
         refreshRow(lyric);
         updateProgress();
@@ -449,6 +451,7 @@ public class SingerMakerActivity extends Activity {
             playTrack.play();
         } catch (Exception e) {
             setStatus(String.valueOf(e.getMessage()));
+            AppToast.showError(this, String.valueOf(e.getMessage()));
         }
     }
     void stopPlay() {
@@ -523,7 +526,7 @@ public class SingerMakerActivity extends Activity {
                         public void run() {
                             String msg = Strings.singerFinished(s.name, count);
                             setStatus(msg);
-                            AppToast.showLong(SingerMakerActivity.this, msg);
+                            AppToast.showError(SingerMakerActivity.this, msg);
                             new AlertDialog.Builder(SingerMakerActivity.this)
                                 .setTitle(Strings.singerMaker)
                                 .setMessage(msg + "\n" + (Strings.en
@@ -540,7 +543,7 @@ public class SingerMakerActivity extends Activity {
                                 e.getMessage() != null ? e.getMessage()
                                     : e.getClass().getSimpleName());
                             setStatus(msg);
-                            AppToast.showLong(SingerMakerActivity.this, msg);
+                            AppToast.showError(SingerMakerActivity.this, msg);
                         }
                     });
                 }
@@ -570,7 +573,7 @@ public class SingerMakerActivity extends Activity {
                 } catch (final Throwable e) {
                     runOnUiThread(new Runnable() {
                         public void run() {
-                            AppToast.showLong(SingerMakerActivity.this,
+                            AppToast.showError(SingerMakerActivity.this,
                                 String.valueOf(e.getMessage()));
                         }
                     });

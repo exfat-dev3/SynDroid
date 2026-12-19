@@ -39,6 +39,23 @@ public class AppToast {
         show(activity, msg, true);
     }
 
+    // 同一エラーの連打抑制: 同じ文言は4秒間再表示しない
+    private static String lastErrorMsg = null;
+    private static long lastErrorAt = 0;
+    /** エラー用トースト（長め表示・同一文言は抑制）。どのスレッドからでも可 */
+    public static void showError(final Activity activity, final String msg) {
+        if (activity == null || msg == null || msg.isEmpty()) return;
+        synchronized (AppToast.class) {
+            long now = System.currentTimeMillis();
+            if (Notice.shouldSuppress(lastErrorMsg, lastErrorAt, msg, now))
+                return;
+            lastErrorMsg = msg;
+            lastErrorAt = now;
+        }
+        show(activity, msg, true);
+    }
+
+
     public static void show(final Activity activity, final String msg,
                             final boolean longDuration) {
         if (activity == null || msg == null) return;

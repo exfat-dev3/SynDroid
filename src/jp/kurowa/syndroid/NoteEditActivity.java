@@ -218,7 +218,7 @@ public class NoteEditActivity extends Activity {
             Sdp.ProjectData p = Sdp.parse(saved.getByteArray("stateProject"));
             applyProjectData(p, true);   // 自動保存は消さない
         } catch (Exception e) {
-            setStatus(Strings.projectOpenFail(e.getMessage()));
+            toastError(Strings.projectOpenFail(e.getMessage()));
             return;
         }
         dirty = saved.getBoolean("stateDirty", dirty);
@@ -359,6 +359,8 @@ public class NoteEditActivity extends Activity {
     boolean useLineUnu = false; // LineUnU（ENUNUオンデバイス推論）を使う
     LineUnu.Engine lineUnuEngine;
     String lineUnuSingerId = "";
+    String singerLoadError = ""; // 直近のシンガー読み込み失敗理由（通知用）
+    int singerLoadSeq = 0;       // 非同期読み込みの世代（古い結果を捨てる）
     boolean guideOn = false;   // ガイド録音を再生に重ねる
     double[] guideSamples;
     // v1.4.0-beta.2
@@ -544,65 +546,86 @@ public class NoteEditActivity extends Activity {
         refreshBankLabel();
         setStatus(Strings.aliasModeStatus(aliasModeLabel(m)));
     }
-    /** シンガーを切り替えて音源を読み込む（内蔵なら bank=null） */
+    /** シンガーを切り替えて音源を読み込む（内蔵なら bank=null）。
+     *  失敗しても無言で内蔵ボイスへ切り替えず、選択中のシンガーを
+     *  保持したまま理由をトーストで知らせる。 */
     void loadSinger(final String id, final String nameHint) {
+        final int seq = ++singerLoadSeq;
         singerId = id;
+        singerLoadError = "";
         if (Singers.BUILTIN_ID.equals(id)) {
             bank = null; singerName = "";
+            lineUnuEngine = null; lineUnuSingerId = ""; useLineUnu = false;
             refreshBankLabel();
             setStatus(Strings.singerSelected(Strings.builtinSinger));
             return;
         }
+        // 読み込み完了前から名前を表示する（空欄→内蔵に見える誤解防止）
+        Singers.Singer known = Singers.findById(this, id);
+        if (known != null) singerName = known.name;
+        else if (nameHint != null) singerName = nameHint;
+        refreshBankLabel();
         setStatus(Strings.loadingBank);
         new Thread(new Runnable() { public void run() {
-            // ENUNU音源ならLineUnUエンジンも読み込む（スマホ単体推論）
-            final Singers.Singer singerInfo = Singers.findById(NoteEditActivity.this, id);
+            final Singers.Singer singerInfo =
+                Singers.findById(NoteEditActivity.this, id);
             if (singerInfo != null && singerInfo.enunu) {
+                // ENUNU音源: LineUnU（スマホ単体推論）で歌う。
+                // 失敗しても内蔵ボイスやotoサンプルへ落とさない。
                 try {
                     File zip = Singers.zipFile(NoteEditActivity.this, id);
-                    if (zip != null) {
-                        lineUnuEngine = LineUnu.load(zip);
-                        lineUnuSingerId = id;
-                        useLineUnu = true;
-                    }
-                } catch (final Throwable e) {
-                    lineUnuEngine = null; useLineUnu = false;
-                    runOnUiThread(new Runnable() { public void run() {
-                        setStatus(L("LineUnUでこの音源を読めませんでした: ",
-                            "LineUnU could not load this voicebank: ")
-                            + errMsg(e));
-                    } });
-                }
-            } else {
-                lineUnuEngine = null; lineUnuSingerId = ""; useLineUnu = false;
-            }
-            try {
-                final Voicebank vb = Singers.loadBank(NoteEditActivity.this, id);
-                bank = vb; singerName = vb.name;
-                runOnUiThread(new Runnable() { public void run() {
-                    refreshBankLabel();
-                    setStatus(useLineUnu
-                        ? L("LineUnU（ENUNU・スマホ単体推論）: ", "LineUnU (ENUNU, on-device): ") + vb.name
-                        : Strings.singerSelected(vb.name));
-                } });
-            } catch (Throwable e) { // OOM含め落とさない
-                if (useLineUnu && lineUnuEngine != null) {
-                    // oto.ini無しENUNU音源: LineUnUのみで歌う
+                    if (zip == null)
+                        throw new IOException("音源ファイルが見つかりません");
+                    LineUnu.Engine engine = LineUnu.load(zip);
+                    if (seq != singerLoadSeq) return; // 古い読み込み結果
+                    lineUnuEngine = engine;
+                    lineUnuSingerId = id;
+                    useLineUnu = true;
                     bank = null;
-                    singerName = singerInfo != null ? singerInfo.name : "";
+                    singerName = singerInfo.name;
                     runOnUiThread(new Runnable() { public void run() {
+                        if (seq != singerLoadSeq) return;
                         refreshBankLabel();
                         setStatus(L("LineUnU（ENUNU・スマホ単体推論）: ",
                             "LineUnU (ENUNU, on-device): ") + singerName);
                     } });
-                    return;
+                } catch (final Throwable e) {
+                    if (seq != singerLoadSeq) return;
+                    lineUnuEngine = null; lineUnuSingerId = "";
+                    useLineUnu = false; bank = null;
+                    singerName = singerInfo.name;
+                    singerLoadError = errMsg(e);
+                    runOnUiThread(new Runnable() { public void run() {
+                        if (seq != singerLoadSeq) return;
+                        refreshBankLabel();
+                        toastError(L("LineUnUでこのENUNU音源を読めませんでした: ",
+                            "LineUnU could not load this ENUNU voicebank: ")
+                            + singerLoadError);
+                    } });
                 }
-                bank = null; singerId = Singers.BUILTIN_ID; singerName = "";
+                return;
+            }
+            lineUnuEngine = null; lineUnuSingerId = ""; useLineUnu = false;
+            try {
+                final Voicebank vb = Singers.loadBank(NoteEditActivity.this, id);
+                if (seq != singerLoadSeq) return;
+                bank = vb; singerName = vb.name;
                 runOnUiThread(new Runnable() { public void run() {
+                    if (seq != singerLoadSeq) return;
                     refreshBankLabel();
-                    setStatus(nameHint != null
-                        ? Strings.singerNotFound(nameHint)
-                        : Strings.bankLoadFail(""));
+                    setStatus(Strings.singerSelected(vb.name));
+                } });
+            } catch (final Throwable e) { // OOM含め落とさない
+                if (seq != singerLoadSeq) return;
+                // 内蔵ボイスへは切り替えない。選択を保持して理由を通知。
+                bank = null;
+                if (singerInfo != null) singerName = singerInfo.name;
+                else if (nameHint != null) singerName = nameHint;
+                singerLoadError = errMsg(e);
+                runOnUiThread(new Runnable() { public void run() {
+                    if (seq != singerLoadSeq) return;
+                    refreshBankLabel();
+                    toastError(Strings.bankLoadFail(singerLoadError));
                 } });
             }
         } }).start();
@@ -615,7 +638,9 @@ public class NoteEditActivity extends Activity {
         p.beatsPerBar = beatsPerBar;
         p.singerId = singerId;
         p.singerName = bank != null ? bank.name : singerName;
+        p.singerSpecified = true;
         p.engineId = currentEngine.id;
+        p.engineSpecified = true;
         p.portamentoMs = portamentoMs;
         p.aliasMode = aliasMode.id;
         p.author = metaAuthor; p.comment = metaComment; p.genre = metaGenre;
@@ -655,9 +680,10 @@ public class NoteEditActivity extends Activity {
         metaAuthor = p.author != null ? p.author : "";
         metaComment = p.comment != null ? p.comment : "";
         metaGenre = p.genre != null ? p.genre : "";
-        for (Sde s : engines) if (s.id.equals(p.engineId)) {
-            currentEngine = s; saveEnginePref();
-        }
+        if (p.engineSpecified)
+            for (Sde s : engines) if (s.id.equals(p.engineId)) {
+                currentEngine = s; saveEnginePref();
+            }
         notes.clear();
         for (Sdp.NoteData nd : p.notes) {
             Note n = new Note(nd.beat, nd.midi, nd.lyric);
@@ -684,16 +710,30 @@ public class NoteEditActivity extends Activity {
         syncFields(); updateUndoButtons();
         if (roll != null) roll.invalidate();
         if (bendLane != null) bendLane.invalidate();
-        // シンガー解決: ID → 名前 → 内蔵
-        Singers.Singer found = Singers.findById(this, p.singerId);
-        if (found == null) found = Singers.findByName(this, p.singerName);
-        if (found != null) {
-            loadSinger(found.id, null);
-        } else {
-            bank = null; singerId = Singers.BUILTIN_ID; singerName = "";
+        // シンガー解決: 指定なし（MIDI/UST/USTX）は現在のシンガーを維持。
+        // 指定ありで見つからない場合も内蔵ボイスへ落とさず、
+        // 指定を保持してトーストで知らせる。
+        Singers.Singer found = p.singerSpecified
+            ? Singers.findById(this, p.singerId) : null;
+        if (found == null && p.singerSpecified)
+            found = Singers.findByName(this, p.singerName);
+        int resolve = Notice.resolveApply(p.singerSpecified,
+            found != null ? found.id : null);
+        if (resolve == Notice.LOAD_FOUND) {
+            if (!found.id.equals(singerId) || bank == null && !useLineUnu)
+                loadSinger(found.id, null);
+            else { singerName = found.name; refreshBankLabel(); }
+        } else if (resolve == Notice.NOT_FOUND_KEEP) {
+            singerLoadSeq++; // 進行中の読み込み結果を無効化
+            bank = null;
+            lineUnuEngine = null; lineUnuSingerId = ""; useLineUnu = false;
+            singerId = p.singerId;
+            singerName = p.singerName != null ? p.singerName : "";
+            singerLoadError = Strings.singerNotFound(singerName);
             refreshBankLabel();
-            if (p.singerName != null && !p.singerName.isEmpty())
-                setStatus(Strings.singerNotFound(p.singerName));
+            toastError(singerLoadError);
+        } else {
+            refreshBankLabel(); // 現在のシンガーのまま
         }
         dirty = false;
         // 明示的に開いたプロジェクトが正。古い自動保存は破棄する
@@ -732,7 +772,7 @@ public class NoteEditActivity extends Activity {
                 } });
             } catch (final Exception e) {
                 runOnUiThread(new Runnable() { public void run() {
-                    setStatus(Strings.projectOpenFail(e.getMessage()));
+                    toastError(Strings.projectOpenFail(e.getMessage()));
                 } });
             }
         } }).start();
@@ -2081,15 +2121,17 @@ public class NoteEditActivity extends Activity {
     /** シンガー選択スピナー付きフォーム部品（プロジェクト設定/新規で共用） */
     static class SingerPicker {
         Spinner spinner; List<Singers.Singer> singers;
+        String fallbackId = Singers.BUILTIN_ID; // 選択不能時に維持するID
         String selectedId() {
             int i = spinner.getSelectedItemPosition();
-            return i >= 0 && i < singers.size() ? singers.get(i).id
-                : Singers.BUILTIN_ID;
+            return i >= 0 && singers != null && i < singers.size()
+                ? singers.get(i).id : fallbackId;
         }
     }
     SingerPicker addSingerPicker(LinearLayout form, String selectId,
             final Runnable onImported) {
         final SingerPicker picker = new SingerPicker();
+        if (selectId != null) picker.fallbackId = selectId;
         TextView singerLabel = label(Strings.singer);
         singerLabel.setPadding(0, dp(12), 0, 0);
         form.addView(singerLabel);
@@ -2102,7 +2144,9 @@ public class NoteEditActivity extends Activity {
                 int sel = 0;
                 for (int i = 0; i < picker.singers.size(); i++) {
                     labels.add(picker.singers.get(i).label(Strings.en));
-                    if (picker.singers.get(i).id.equals(singerId)) sel = i;
+                    if (picker.singers.get(i).id.equals(singerId)
+                            || picker.singers.get(i).id
+                                .equals(picker.fallbackId)) sel = i;
                 }
                 ArrayAdapter<String> ad = new ArrayAdapter<String>(
                     NoteEditActivity.this,
@@ -2126,7 +2170,12 @@ public class NoteEditActivity extends Activity {
                 String id = picker.selectedId();
                 if (!Singers.BUILTIN_ID.equals(id)) {
                     Singers.delete(NoteEditActivity.this, id);
-                    if (id.equals(singerId)) loadSinger(Singers.BUILTIN_ID, null);
+                    if (id.equals(singerId)) {
+                        loadSinger(Singers.BUILTIN_ID, null);
+                        AppToast.show(NoteEditActivity.this,
+                            Strings.singerDeleted + " / "
+                            + Strings.singerSelected(Strings.builtinSinger));
+                    }
                     refresh.run();
                     setStatus(Strings.singerDeleted);
                 }
@@ -2503,6 +2552,12 @@ public class NoteEditActivity extends Activity {
     void setStatus(final String s) {
         runOnUiThread(new Runnable() { public void run() { if (status != null) status.setText(s); } });
     }
+    /** エラーはステータス行だけでなくトーストでも知らせる（同一文言は抑制） */
+    void toastError(final String msg) {
+        if (msg == null || msg.isEmpty()) return;
+        setStatus(msg);
+        AppToast.showError(this, msg);
+    }
     void syncFields() {
         if (editScroll != null)
             editScroll.setVisibility(selected != null
@@ -2641,7 +2696,7 @@ public class NoteEditActivity extends Activity {
                 setStatus(Strings.renderCancelled);
             } catch (final Exception e) {
                 renderDialog.finish();
-                setStatus(Strings.playFail(String.valueOf(e.getMessage())));
+                toastError(Strings.playFail(String.valueOf(e.getMessage())));
             }
         } }).start();
     }
@@ -4755,7 +4810,7 @@ public class NoteEditActivity extends Activity {
                                 f.getName(), bos.toByteArray(),
                                 "application/octet-stream");
                         } catch (Exception e) {
-                            setStatus(Strings.projectSaveFail(
+                            toastError(Strings.projectSaveFail(
                                 e.getMessage()));
                         }
                     }
@@ -4805,7 +4860,7 @@ public class NoteEditActivity extends Activity {
                         setStatus(L("テンプレートを保存しました: ",
                             "Template saved: ") + name);
                     } catch (Exception e) {
-                        setStatus(Strings.projectSaveFail(e.getMessage()));
+                        toastError(Strings.projectSaveFail(e.getMessage()));
                     }
                 }
             })
@@ -5809,7 +5864,7 @@ public class NoteEditActivity extends Activity {
                         setStatus(Strings.singerAdded(singer.name));
                     } });
                 } catch (final Throwable e) { // OOM含め落とさない
-                    setStatus(Strings.bankLoadFail(errMsg(e)));
+                    toastError(Strings.bankLoadFail(errMsg(e)));
                 }
             } }).start();
         } else if (req == REQ_SDP_OUT) {
@@ -5822,7 +5877,7 @@ public class NoteEditActivity extends Activity {
                     bank != null ? bank.name : singerName);
                 setStatus(Strings.projectSaved(projectName));
             } catch (Exception e) {
-                setStatus(Strings.projectSaveFail(e.getMessage()));
+                toastError(Strings.projectSaveFail(e.getMessage()));
             }
         } else if (req == REQ_SDP_DUP) {
             // 複製保存: 元の保存先・未保存状態・自動保存は変えない
@@ -5831,7 +5886,7 @@ public class NoteEditActivity extends Activity {
                 setStatus(Strings.projectDuplicated + ": " + projectName);
                 AppToast.show(this, Strings.projectDuplicated);
             } catch (Exception e) {
-                setStatus(Strings.projectSaveFail(e.getMessage()));
+                toastError(Strings.projectSaveFail(e.getMessage()));
             }
         } else if (req == REQ_MIDI_OUT) {
             try {
@@ -5839,7 +5894,7 @@ public class NoteEditActivity extends Activity {
                 setStatus(Strings.midiExported());
                 AppToast.show(this, Strings.midiExported());
             } catch (Exception e) {
-                setStatus(Strings.projectSaveFail(e.getMessage()));
+                toastError(Strings.projectSaveFail(e.getMessage()));
             }
         } else if (req == REQ_MIDI_IN) {
             new Thread(new Runnable() { public void run() {
@@ -5855,7 +5910,7 @@ public class NoteEditActivity extends Activity {
                     } });
                 } catch (final Throwable e) { // 壊れたMIDIでも落とさない
                     runOnUiThread(new Runnable() { public void run() {
-                        setStatus(Strings.midiImportFail(errMsg(e)));
+                        toastError(Strings.midiImportFail(errMsg(e)));
                     } });
                 }
             } }).start();
@@ -5865,7 +5920,7 @@ public class NoteEditActivity extends Activity {
                 setStatus(Strings.ustExported());
                 AppToast.show(this, Strings.ustExported());
             } catch (Exception e) {
-                setStatus(Strings.projectSaveFail(e.getMessage()));
+                toastError(Strings.projectSaveFail(e.getMessage()));
             }
         } else if (req == REQ_SDP_IN || req == REQ_UST_IN) {
             final int grantFlags = data.getFlags();
@@ -5888,7 +5943,7 @@ public class NoteEditActivity extends Activity {
                             + " (" + proj.notes.size() + ")");
                     } });
                 } catch (final Exception e) {
-                    setStatus(Strings.projectOpenFail(e.getMessage()));
+                    toastError(Strings.projectOpenFail(e.getMessage()));
                 }
             } }).start();
         } else if (req == REQ_SDE) {
@@ -5907,7 +5962,7 @@ public class NoteEditActivity extends Activity {
                 saveEnginePref();
                 setStatus(Strings.engineAdded(s.name, s.version));
             } catch (Exception e) {
-                setStatus(Strings.sdeLoadFail(e.getMessage()));
+                toastError(Strings.sdeLoadFail(e.getMessage()));
             }
         } else if (req == REQ_WAV) {
             setStatus(Strings.exportingWav);
@@ -5923,6 +5978,7 @@ public class NoteEditActivity extends Activity {
                     writeAll(uri, Voicebank.encodeWavStereo(
                         stereo[0], stereo[1]));
                     renderDialog.finish();
+                    if (lastMissingCount > 0) toastError(Strings.aliasMissing(lastMissingCount));
                     setStatus(lastMissingCount > 0
                         ? Strings.aliasMissing(lastMissingCount)
                         : Strings.wavExported);
@@ -5931,7 +5987,7 @@ public class NoteEditActivity extends Activity {
                     setStatus(Strings.renderCancelled);
                 } catch (Exception e) {
                     renderDialog.finish();
-                    setStatus(Strings.wavExportFail(e.getMessage()));
+                    toastError(Strings.wavExportFail(e.getMessage()));
                 }
             } }).start();
         } else if (req == REQ_ACCOMP) {
@@ -5948,7 +6004,7 @@ public class NoteEditActivity extends Activity {
                     setStatus(L("伴奏を読み込みました: ",
                         "Accompaniment loaded: ") + name);
                 } catch (final Throwable e) {
-                    setStatus(L("伴奏を読めませんでした（WAV/MP3対応）: ",
+                    toastError(L("伴奏を読めませんでした（WAV/MP3対応）: ",
                         "Could not load accompaniment (WAV/MP3): ")
                         + errMsg(e));
                 }
@@ -5968,7 +6024,7 @@ public class NoteEditActivity extends Activity {
                     } });
                 } catch (final Throwable e) {
                     runOnUiThread(new Runnable() { public void run() {
-                        setStatus(L("USTXを読めませんでした: ",
+                        toastError(L("USTXを読めませんでした: ",
                             "Could not import USTX: ") + errMsg(e));
                     } });
                 }
@@ -5991,7 +6047,7 @@ public class NoteEditActivity extends Activity {
                         "Vocal stem exported"));
                 } catch (Exception e) {
                     renderDialog.finish();
-                    setStatus(Strings.wavExportFail(e.getMessage()));
+                    toastError(Strings.wavExportFail(e.getMessage()));
                 }
             } }).start();
         } else if (req == REQ_STEM_ACCOMP) {
@@ -6012,7 +6068,7 @@ public class NoteEditActivity extends Activity {
                     setStatus(L("伴奏ステムを書き出しました",
                         "Accompaniment stem exported"));
                 } catch (Exception e) {
-                    setStatus(Strings.wavExportFail(e.getMessage()));
+                    toastError(Strings.wavExportFail(e.getMessage()));
                 }
             } }).start();
         } else if (req == REQ_SDE_OUT) {
@@ -6020,7 +6076,7 @@ public class NoteEditActivity extends Activity {
                 writeAll(uri, exportSde().toZip());
                 pendingSdeParams = null;
                 setStatus(Strings.sdeExported);
-            } catch (Exception e) { setStatus(Strings.sdeExportFail(e.getMessage())); }
+            } catch (Exception e) { toastError(Strings.sdeExportFail(e.getMessage())); }
         }
     }
 
@@ -6216,6 +6272,17 @@ public class NoteEditActivity extends Activity {
     double[] renderSongInternal(RenderProgress progress, double bpmOverride)
             throws IOException {
         applyFieldsSilent();
+        // 内蔵ボイス以外が選択中なのに音源が使えない場合は、
+        // 内蔵ボイスで誤魔化さずエラーにする（呼び出し側がトースト表示）
+        String guard = Notice.renderGuard(singerId, Singers.BUILTIN_ID,
+            bank != null,
+            useLineUnu && lineUnuEngine != null && lineUnuEngine.ready());
+        if (guard != null)
+            throw new IOException(L("シンガー「", "Singer \"")
+                + singerName + L("」を使えません",
+                    "\" is not available")
+                + (singerLoadError.isEmpty() ? ""
+                    : ": " + singerLoadError));
         if (useLineUnu && lineUnuEngine != null && lineUnuEngine.ready()) {
             Sdp.ProjectData proj = toProjectData();
             proj.bpm = bpmOverride > 0 ? bpmOverride : bpm();
@@ -6485,7 +6552,8 @@ public class NoteEditActivity extends Activity {
                     return;
                 }
                 tr.play();
-                setStatus(lastMissingCount > 0
+                if (lastMissingCount > 0) toastError(Strings.aliasMissing(lastMissingCount));
+                    setStatus(lastMissingCount > 0
                     ? Strings.aliasMissing(lastMissingCount)
                     : Strings.playingStatus(currentEngine.name));
                 // カウントイン: 再生前に1小節クリック
@@ -6566,7 +6634,7 @@ public class NoteEditActivity extends Activity {
                 setStatus(Strings.renderCancelled);
             } catch (Exception e) {
                 renderDialog.finish();
-                if (playing) setStatus(Strings.playFail(e.getMessage()));
+                if (playing) toastError(Strings.playFail(e.getMessage()));
             } finally {
                 if (tr != null) {
                     try { tr.stop(); } catch (Exception ignored) {}
@@ -6614,7 +6682,7 @@ public class NoteEditActivity extends Activity {
             Math.max(minBuf, buf.length * 2), AudioTrack.MODE_STATIC);
         if (tr.getState() != AudioTrack.STATE_INITIALIZED) {
             tr.release();
-            setStatus(Strings.playFail("AudioTrack"));
+            toastError(Strings.playFail("AudioTrack"));
             return;
         }
         tr.write(buf, 0, buf.length);
@@ -7053,7 +7121,7 @@ public class NoteEditActivity extends Activity {
                 } });
             } catch (final Exception e) {
                 renderDialog.finish();
-                setStatus(L("WAVを作れませんでした: ", "Could not render WAV: ")
+                toastError(L("WAVを作れませんでした: ", "Could not render WAV: ")
                     + errMsg(e));
             }
         } }).start();
@@ -7109,14 +7177,17 @@ public class NoteEditActivity extends Activity {
             while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
             in.close();
             guideSamples = Voicebank.decodeWav(bos.toByteArray());
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            toastError(L("ガイド録音を読めませんでした: ",
+                "Could not load guide recording: ") + errMsg(e));
+        }
     }
     void recordGuide() {
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{
                 android.Manifest.permission.RECORD_AUDIO}, 99);
-            setStatus(L("マイクの許可をしてから、もう一度押してください",
+            toastError(L("マイクの許可をしてから、もう一度押してください",
                 "Allow microphone access, then tap again"));
             return;
         }
@@ -7417,7 +7488,7 @@ public class NoteEditActivity extends Activity {
                             setStatus(L("ハーモニー複製を保存しました: ",
                                 "Harmony copy saved: ") + f.getName());
                         } catch (Exception e) {
-                            setStatus(Strings.projectSaveFail(
+                            toastError(Strings.projectSaveFail(
                                 e.getMessage()));
                         }
                     }
@@ -8140,8 +8211,13 @@ public class NoteEditActivity extends Activity {
                                 public void onClick(View v) {
                                     Singers.delete(
                                         NoteEditActivity.this, singer.id);
-                                    if (singer.id.equals(singerId))
+                                    if (singer.id.equals(singerId)) {
                                         loadSinger(Singers.BUILTIN_ID, null);
+                                        AppToast.show(NoteEditActivity.this,
+                                            Strings.singerDeleted + " / "
+                                            + Strings.singerSelected(
+                                                Strings.builtinSinger));
+                                    }
                                     refresh[0].run();
                                 }
                             }));
@@ -8395,7 +8471,7 @@ public class NoteEditActivity extends Activity {
                             setStatus(L("複製しました: ", "Duplicated: ")
                                 + dest.getName());
                         } catch (Exception e) {
-                            setStatus(Strings.projectSaveFail(
+                            toastError(Strings.projectSaveFail(
                                 e.getMessage()));
                         }
                     }
@@ -8430,7 +8506,7 @@ public class NoteEditActivity extends Activity {
                             : Sdp.parse(bytes);
                         applyProjectData(proj);
                     } catch (Exception ex) {
-                        setStatus(Strings.projectOpenFail(errMsg(ex)));
+                        toastError(Strings.projectOpenFail(errMsg(ex)));
                     }
                 }
             }));

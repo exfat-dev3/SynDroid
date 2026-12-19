@@ -174,6 +174,17 @@ public class BetaUi {
                 double[] samples;
                 if (singerId == null || Singers.BUILTIN_ID.equals(singerId)) {
                     samples = builtinPreview();
+                } else if (isEnunu(a, singerId)) {
+                    // ENUNU音源はLineUnUで「あ」1音を推論して試聴
+                    java.io.File zip = Singers.zipFile(a, singerId);
+                    if (zip == null) throw new java.io.IOException(
+                        "音源ファイルが見つかりません");
+                    LineUnu.Engine engine = LineUnu.load(zip);
+                    Sdp.ProjectData proj = new Sdp.ProjectData();
+                    Sdp.NoteData nd = new Sdp.NoteData();
+                    nd.beat = 0; nd.len = 1; nd.midi = 60; nd.lyric = "あ";
+                    proj.notes.add(nd);
+                    samples = LineUnu.synthesize(engine, proj);
                 } else {
                     Voicebank vb = Singers.loadBank(a, singerId);
                     if (vb == null) { samples = builtinPreview(); }
@@ -193,8 +204,10 @@ public class BetaUi {
                 }
                 playSamples(samples);
             } catch (final Throwable e) {
-                toast(a, L("試聴できませんでした。音源ファイルを確認してください",
-                    "Preview failed. Please check the voicebank file."));
+                toast(a, L("試聴できませんでした: ",
+                    "Preview failed: ")
+                    + (e.getMessage() != null ? e.getMessage()
+                        : e.getClass().getSimpleName()));
             }
         } }).start();
     }
@@ -233,9 +246,13 @@ public class BetaUi {
         try { tr.stop(); } catch (Exception ignored) {}
         tr.release();
     }
+    static boolean isEnunu(Activity a, String singerId) {
+        Singers.Singer s = Singers.findById(a, singerId);
+        return s != null && s.enunu;
+    }
     static void toast(final Activity a, final String msg) {
         a.runOnUiThread(new Runnable() {
-            public void run() { AppToast.showLong(a, msg); }
+            public void run() { AppToast.showError(a, msg); }
         });
     }
 
@@ -258,8 +275,9 @@ public class BetaUi {
             a.startActivity(Intent.createChooser(i,
                 L("共有", "Share")));
         } catch (Exception e) {
-            AppToast.showLong(a, L("共有できませんでした",
-                "Sharing failed"));
+            AppToast.showError(a, L("共有できませんでした: ",
+                "Sharing failed: ")
+                + (e.getMessage() != null ? e.getMessage() : ""));
         }
     }
 

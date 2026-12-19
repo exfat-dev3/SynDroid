@@ -298,7 +298,7 @@ public class StartPageActivity extends Activity {
                 } });
             } catch (final Exception e) {
                 runOnUiThread(new Runnable() { public void run() {
-                    AppToast.showLong(StartPageActivity.this,
+                    AppToast.showError(StartPageActivity.this,
                         Strings.en ? "Could not open the sample song"
                             : "サンプル曲を開けませんでした");
                 } });
@@ -629,7 +629,7 @@ public class StartPageActivity extends Activity {
                     } });
                 } catch (final Exception e) {
                     runOnUiThread(new Runnable() { public void run() {
-                        AppToast.showLong(StartPageActivity.this,
+                        AppToast.showError(StartPageActivity.this,
                             Strings.projectOpenFail(e.getMessage()));
                     } });
                 }
@@ -648,7 +648,7 @@ public class StartPageActivity extends Activity {
                     } });
                 } catch (final Throwable e) { // OOM含め落とさない
                     runOnUiThread(new Runnable() { public void run() {
-                        AppToast.showLong(StartPageActivity.this,
+                        AppToast.showError(StartPageActivity.this,
                             Strings.bankLoadFail(e.getMessage() != null
                                 ? e.getMessage() : e.getClass().getSimpleName()));
                     } });

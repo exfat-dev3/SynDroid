@@ -1476,21 +1476,22 @@ public class TestMain {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
             // v1.3.7 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 15 && notes.get(0).version.equals("1.4.0-beta.3")
-                && notes.get(1).version.equals("1.4.0-beta.2")
-                && notes.get(2).version.equals("1.4.0-beta.1")
-                && notes.get(3).version.equals("1.3.7")
-                && notes.get(4).version.equals("1.3.6")
-                && notes.get(5).version.equals("1.3.5")
-                && notes.get(6).version.equals("1.3.4")
-                && notes.get(7).version.equals("1.3.3")
-                && notes.get(8).version.equals("1.3.2")
-                && notes.get(9).version.equals("1.3.1")
-                && notes.get(10).version.equals("1.3")
-                && notes.get(11).version.equals("1.2.1")
-                && notes.get(12).version.equals("1.2")
-                && notes.get(13).version.equals("1.1-pre")
-                && notes.get(14).version.equals("1.0")
+                notes.size() == 16 && notes.get(0).version.equals("1.4.0-beta.4")
+                && notes.get(1).version.equals("1.4.0-beta.3")
+                && notes.get(2).version.equals("1.4.0-beta.2")
+                && notes.get(3).version.equals("1.4.0-beta.1")
+                && notes.get(4).version.equals("1.3.7")
+                && notes.get(5).version.equals("1.3.6")
+                && notes.get(6).version.equals("1.3.5")
+                && notes.get(7).version.equals("1.3.4")
+                && notes.get(8).version.equals("1.3.3")
+                && notes.get(9).version.equals("1.3.2")
+                && notes.get(10).version.equals("1.3.1")
+                && notes.get(11).version.equals("1.3")
+                && notes.get(12).version.equals("1.2.1")
+                && notes.get(13).version.equals("1.2")
+                && notes.get(14).version.equals("1.1-pre")
+                && notes.get(15).version.equals("1.0")
                 && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
                 && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty()
                 && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty()
@@ -1498,9 +1499,9 @@ public class TestMain {
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("1.4.0-beta.3")
-                && ReleaseNotes.VERSION_CODE == 28
-                && ReleaseNotes.text(false).contains("v1.4.0-beta.3")
+                && ReleaseNotes.VERSION_NAME.equals("1.4.0-beta.4")
+                && ReleaseNotes.VERSION_CODE == 29
+                && ReleaseNotes.text(false).contains("v1.4.0-beta.4")
                 && ReleaseNotes.text(false).contains("v1.3.5")
                 && ReleaseNotes.text(false).contains("v1.3.4")
                 && ReleaseNotes.text(false).contains("v1.3.3")
@@ -2216,6 +2217,57 @@ public class TestMain {
                     && w1.length == w2.length && prog[0] == 1.0,
                     "hits=" + engine.cacheHits);
                 zipFile.delete();
+            }
+
+            // --- beta.4: ENUNUシンガー維持とエラートースト抑制 ---
+            {
+                // 指定なし（MIDI/UST/USTX）は現在のシンガーを維持
+                check("notice-keep-current",
+                    Notice.resolveApply(false, null) == Notice.KEEP_CURRENT
+                    && Notice.resolveApply(false, "s123")
+                        == Notice.KEEP_CURRENT, "");
+                check("notice-load-found",
+                    Notice.resolveApply(true, "s123") == Notice.LOAD_FOUND,
+                    "");
+                // 見つからなくても内蔵へ落とさず保持＋通知対象
+                check("notice-not-found-keep",
+                    Notice.resolveApply(true, null)
+                        == Notice.NOT_FOUND_KEEP
+                    && Notice.resolveApply(true, "")
+                        == Notice.NOT_FOUND_KEEP, "");
+                // レンダリングガード: ENUNU選択中・未準備ならエラー
+                check("notice-render-guard",
+                    Notice.renderGuard("s123", "builtin", false, false)
+                        != null
+                    && Notice.renderGuard("s123", "builtin", false, true)
+                        == null
+                    && Notice.renderGuard("s123", "builtin", true, false)
+                        == null
+                    && Notice.renderGuard("builtin", "builtin",
+                        false, false) == null, "");
+                // 同一エラーの連打抑制
+                check("notice-suppress",
+                    Notice.shouldSuppress("err", 1000, "err", 2000)
+                    && !Notice.shouldSuppress("err", 1000, "err", 6000)
+                    && !Notice.shouldSuppress("err", 1000, "other", 2000)
+                    && !Notice.shouldSuppress(null, 0, "err", 2000), "");
+                // .sdp往復でENUNUシンガー指定が保持される
+                Sdp.ProjectData ep = new Sdp.ProjectData();
+                ep.name = "enunu-proj";
+                ep.singerId = "s0123abcd_4567";
+                ep.singerName = "MyEnunu";
+                ep.singerSpecified = true;
+                ep.engineSpecified = true;
+                Sdp.ProjectData epBack = Sdp.parse(Sdp.toZip(ep));
+                check("sdp-enunu-singer-kept",
+                    "s0123abcd_4567".equals(epBack.singerId)
+                    && "MyEnunu".equals(epBack.singerName)
+                    && epBack.singerSpecified && epBack.engineSpecified,
+                    epBack.singerId + "/" + epBack.singerName);
+                // 指定なしプロジェクトは singerSpecified=false のまま
+                Sdp.ProjectData np = new Sdp.ProjectData();
+                check("sdp-unspecified-default",
+                    !np.singerSpecified && !np.engineSpecified, "");
             }
 
         System.out.println("ALL TESTS PASSED");

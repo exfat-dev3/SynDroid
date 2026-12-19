@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 28;
-    public static final String VERSION_NAME = "1.4.0-beta.3";
+    public static final int VERSION_CODE = 29;
+    public static final String VERSION_NAME = "1.4.0-beta.4";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("1.4.0-beta.4",
+            "・ENUNUシンガーにしても内蔵ボイスに切り替わってしまう不具合を修正: LineUnUの読み込みやシンガー解決に失敗しても内蔵ボイスへ落とさず、選択中のシンガーを保持して理由をトーストで知らせる。MIDI/UST/USTX読み込みでも現在のシンガー（ENUNU含む）を維持。シンガーが使えない状態での再生・書き出しは内蔵ボイスで誤魔化さずエラー表示。シンガー試聴もENUNU音源はLineUnUで推論\n・エラー通知を強化: 読み込み・書き出し・再生・推論・共有・録音などの失敗はステータス行だけでなくトーストでも表示（同じエラーは4秒間再表示しない抑制付き）",
+            "\u2022 Fixed ENUNU singers silently switching back to the built-in voice: if LineUnU loading or singer resolution fails, the selected singer is kept and the reason is shown in a toast instead of falling back. Importing MIDI/UST/USTX also keeps the current singer (including ENUNU). Playback/export with an unavailable singer now reports an error instead of using the built-in voice. Singer preview uses LineUnU inference for ENUNU voicebanks\n\u2022 Stronger error reporting: failures in loading, export, playback, inference, sharing and recording now show a toast as well as the status line (identical errors are suppressed for 4 seconds)"));
         list.add(new Entry("1.4.0-beta.3",
             "・ENUNU音源ZIPの読み込み修正: サブフォルダ内の enuconfig.yaml / config.yaml / modelフォルダ内のONNXモデル、character.yamlのenunu指定、.onnxだけの構成でもENUNUとして認識するよう判定を広げ、空のoto.iniがあってもUTAU経路に落ちないようにした（「oto.iniにエイリアスがありません」で失敗していた問題）。失敗時の案内文も改善",
             "\u2022 Fixed ENUNU voicebank ZIP import: detection now covers enuconfig.yaml / config.yaml in subfolders, ONNX models under model/, enunu entries in character.yaml, and ONNX-only packages, and ENUNU detection wins over an empty oto.ini (previously failed with 'no aliases in oto.ini'). Clearer error guidance too"));

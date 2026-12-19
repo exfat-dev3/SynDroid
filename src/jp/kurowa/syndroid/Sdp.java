@@ -31,6 +31,11 @@ public class Sdp {
         public int beatsPerBar = 4;
         public String singerId = "builtin", singerName = "";
         public String engineId = Sde.BUILTIN_ID;
+        // .sdp由来でシンガー/エンジンが明示されているか。MIDI/UST/USTX
+        // 読み込みでは false のままとなり、現在のシンガーを維持する
+        // （勝手に内蔵ボイスへ切り替えないため）。
+        public boolean singerSpecified = false;
+        public boolean engineSpecified = false;
         public double portamentoMs = 50;
         public String aliasMode = Voicebank.ResolveMode.VCV_FIRST.id;
         public String author = "", comment = "", genre = ""; // メタデータ
@@ -151,9 +156,12 @@ public class Sdp {
         p.beatsPerBar = (int) Sde.num(m.get("beatsPerBar"), 4);
         if (p.beatsPerBar < 1 || p.beatsPerBar > 16) p.beatsPerBar = 4;
         p.singerId = Sde.str(m.get("singerId"));
+        p.singerSpecified = m.containsKey("singerId")
+            || m.containsKey("singerName");
         if (p.singerId.isEmpty()) p.singerId = "builtin";
         p.singerName = Sde.str(m.get("singerName"));
         p.engineId = Sde.str(m.get("engineId"));
+        p.engineSpecified = m.containsKey("engineId");
         if (p.engineId.isEmpty()) p.engineId = Sde.BUILTIN_ID;
         p.portamentoMs = Sde.num(m.get("portamentoMs"), 50);
         p.aliasMode = Voicebank.ResolveMode.fromId(Sde.str(m.get("aliasMode"))).id;
