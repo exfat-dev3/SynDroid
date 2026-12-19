@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_new_short">新規プロジェクト</string>
+    <string name="shortcut_new_long">SynDroidで新規プロジェクトを作る</string>
+    <string name="shortcut_sample_short">サンプル曲</string>
+    <string name="shortcut_sample_long">SynDroidのサンプル曲を開く</string>
+</resources>

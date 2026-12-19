@@ -10,7 +10,7 @@ import java.util.*;
  * 対応: Constant/Identity/MatMul/Gemm/Add/Sub/Mul/Div/Pow/Sqrt/Exp/Log/
  * Relu/Tanh/Sigmoid/LeakyRelu/Elu/Clip/Softmax/Transpose/Reshape/Concat/
  * Slice/Gather/Unsqueeze/Squeeze/Expand/Tile/Cast/Conv(1D・2D)/
- * GRU/LSTM/RNN（順方向のみ）/LayerNormalization/ReduceMean/Mean/
+ * GRU/LSTM/RNN（順/逆/双方向）/Resize（nearest・linear）/LayerNormalization/ReduceMean/Mean/
  * BatchNormalization（推論）/Pad（constant）/Neg/Abs/Floor/Ceil/
  * MaxPool/AveragePool（1D・2D）/Split/Where/Equal/Less/Greater。
  * 未対応オペレータ・構成は UnsupportedOpException で知らせる（落とさない）。
@@ -539,9 +539,7 @@ public class Onnx {
         }
         if ("Split".equals(op)) { split(n, env); return; }
         if ("Where".equals(op)) { put(env, n, 0, where(n, env)); return; }
-        if ("Resize".equals(op)) {
-            throw new UnsupportedOpException("ONNX: Resizeは未対応です");
-        }
+        if ("Resize".equals(op)) { put(env, n, 0, resize(n, env)); return; }
         throw new UnsupportedOpException("ONNX: 未対応オペレータ " + op
             + "（このモデル構成には対応していません）");
     }
@@ -1057,95 +1055,211 @@ public class Onnx {
         Tensor initC = "LSTM".equals(op) ? get(env, n, 6) : null;
         String dir = n.attrs.get("direction") instanceof String
             ? (String) n.attrs.get("direction") : "forward";
-        if (!"forward".equals(dir))
+        boolean bidirectional = "bidirectional".equals(dir);
+        boolean reverseOnly = "reverse".equals(dir);
+        if (!bidirectional && !reverseOnly && !"forward".equals(dir))
             throw new UnsupportedOpException("ONNX: " + op + " direction=" + dir
-                + " は未対応です（順方向のみ）");
+                + " は未対応です");
         if (x.rank() != 3)
             throw new UnsupportedOpException("ONNX: " + op + " 入力形状 "
                 + x.shapeStr() + " は未対応です");
         int seq = x.shape[0], batch = x.shape[1], input = x.shape[2];
-        int hidden = (int) attrI(n, "hidden_size", 0);
-        if (hidden <= 0) {
-            // W: [1, gates*H, I]
-            int gates = "LSTM".equals(op) ? 4 : "GRU".equals(op) ? 3 : 1;
-            hidden = w.shape[1] / gates;
-        }
         int gates = "LSTM".equals(op) ? 4 : "GRU".equals(op) ? 3 : 1;
-        // W/R/B の先頭次元（num_directions=1）を外す
-        float[] W = w.data, R = r.data;
-        float[] B = bias != null ? bias.data : new float[gates * hidden * 2];
-        Tensor y = new Tensor(new int[]{seq, batch, hidden});
-        float[] h = new float[batch * hidden];
-        float[] c = new float[batch * hidden];
-        if (initH != null) System.arraycopy(initH.data, 0, h, 0,
-            Math.min(h.length, initH.data.length));
-        if (initC != null) System.arraycopy(initC.data, 0, c, 0,
-            Math.min(c.length, initC.data.length));
-        boolean linearBeforeReset = attrI(n, "linear_before_reset", 0) != 0;
-        for (int t = 0; t < seq; t++) {
-            for (int b = 0; b < batch; b++) {
-                float[] xg = new float[gates * hidden];
-                float[] hg = new float[gates * hidden];
-                for (int g = 0; g < gates * hidden; g++) {
-                    double sx = B.length > g ? B[g] : 0;
-                    for (int i = 0; i < input; i++)
-                        sx += (double) x.data[(t * batch + b) * input + i]
-                            * W[g * input + i];
-                    xg[g] = (float) sx;
-                    double sh = B.length > gates * hidden + g
-                        ? B[gates * hidden + g] : 0;
-                    for (int i = 0; i < hidden; i++)
-                        sh += (double) h[b * hidden + i] * R[g * hidden + i];
-                    hg[g] = (float) sh;
-                }
-                float[] newH = new float[hidden];
-                if ("GRU".equals(op)) {
-                    // 順序 z, r, h
-                    for (int i = 0; i < hidden; i++) {
-                        double z = sigmoid(xg[i] + hg[i]);
-                        double rr = sigmoid(xg[hidden + i] + hg[hidden + i]);
-                        double cand;
-                        if (linearBeforeReset) {
-                            cand = Math.tanh(xg[2 * hidden + i]
-                                + rr * hg[2 * hidden + i]);
-                        } else {
-                            double rh = 0;
-                            for (int j = 0; j < hidden; j++)
-                                rh += rr * h[b * hidden + j]
-                                    * R[(2 * hidden + i) * hidden + j];
-                            double bh = B.length > gates * hidden + 2 * hidden + i
-                                ? B[gates * hidden + 2 * hidden + i] : 0;
-                            cand = Math.tanh(xg[2 * hidden + i] + rh + bh);
-                        }
-                        newH[i] = (float) ((1 - z) * cand + z * h[b * hidden + i]);
-                    }
-                } else if ("LSTM".equals(op)) {
-                    // 順序 i, o, f, c
-                    for (int i = 0; i < hidden; i++) {
-                        double ii = sigmoid(xg[i] + hg[i]);
-                        double oo = sigmoid(xg[hidden + i] + hg[hidden + i]);
-                        double ff = sigmoid(xg[2 * hidden + i] + hg[2 * hidden + i]);
-                        double gg = Math.tanh(xg[3 * hidden + i] + hg[3 * hidden + i]);
-                        c[b * hidden + i] = (float) (ff * c[b * hidden + i] + ii * gg);
-                        newH[i] = (float) (oo * Math.tanh(c[b * hidden + i]));
-                    }
-                } else { // RNN
-                    boolean relu = n.attrs.get("activation") instanceof String
-                        && "Relu".equals(n.attrs.get("activation"));
-                    for (int i = 0; i < hidden; i++) {
-                        double v = xg[i] + hg[i];
-                        newH[i] = (float) (relu ? Math.max(0, v) : Math.tanh(v));
-                    }
-                }
-                System.arraycopy(newH, 0, h, b * hidden, hidden);
-                System.arraycopy(newH, 0, y.data, (t * batch + b) * hidden, hidden);
+        int hidden = (int) attrI(n, "hidden_size", 0);
+        if (hidden <= 0) hidden = w.shape[1] / gates;
+        int numDir = bidirectional ? 2 : 1;
+        Tensor y = new Tensor(new int[]{seq, batch, numDir, hidden});
+        float[] finalH = new float[numDir * batch * hidden];
+        float[] finalC = new float[numDir * batch * hidden];
+        for (int d = 0; d < numDir; d++) {
+            boolean reverse = reverseOnly || (bidirectional && d == 1);
+            int wOff = d * gates * hidden * input;
+            int rOff = d * gates * hidden * hidden;
+            int bOff = d * gates * hidden * 2;
+            float[] h = new float[batch * hidden];
+            float[] c = new float[batch * hidden];
+            if (initH != null) {
+                int srcOff = d * batch * hidden;
+                if (srcOff < initH.data.length)
+                    System.arraycopy(initH.data, srcOff, h, 0,
+                        Math.min(h.length, initH.data.length - srcOff));
             }
+            if (initC != null) {
+                int srcOff = d * batch * hidden;
+                if (srcOff < initC.data.length)
+                    System.arraycopy(initC.data, srcOff, c, 0,
+                        Math.min(c.length, initC.data.length - srcOff));
+            }
+            boolean linearBeforeReset = attrI(n, "linear_before_reset", 0) != 0;
+            for (int step = 0; step < seq; step++) {
+                int t = reverse ? seq - 1 - step : step;
+                for (int b = 0; b < batch; b++) {
+                    float[] xg = new float[gates * hidden];
+                    float[] hg = new float[gates * hidden];
+                    for (int g = 0; g < gates * hidden; g++) {
+                        double sx = bias != null && bias.data.length > bOff + g
+                            ? bias.data[bOff + g] : 0;
+                        for (int i = 0; i < input; i++)
+                            sx += (double) x.data[(t * batch + b) * input + i]
+                                * w.data[wOff + g * input + i];
+                        xg[g] = (float) sx;
+                        double sh = bias != null
+                            && bias.data.length > bOff + gates * hidden + g
+                            ? bias.data[bOff + gates * hidden + g] : 0;
+                        for (int i = 0; i < hidden; i++)
+                            sh += (double) h[b * hidden + i]
+                                * r.data[rOff + g * hidden + i];
+                        hg[g] = (float) sh;
+                    }
+                    float[] newH = new float[hidden];
+                    if ("GRU".equals(op)) {
+                        for (int i = 0; i < hidden; i++) {
+                            double z = sigmoid(xg[i] + hg[i]);
+                            double rr = sigmoid(xg[hidden + i] + hg[hidden + i]);
+                            double cand;
+                            if (linearBeforeReset) {
+                                cand = Math.tanh(xg[2 * hidden + i]
+                                    + rr * hg[2 * hidden + i]);
+                            } else {
+                                double rh = 0;
+                                for (int j = 0; j < hidden; j++)
+                                    rh += rr * h[b * hidden + j]
+                                        * r.data[rOff + (2 * hidden + i) * hidden + j];
+                                double bh = bias != null && bias.data.length
+                                    > bOff + gates * hidden + 2 * hidden + i
+                                    ? bias.data[bOff + gates * hidden
+                                        + 2 * hidden + i] : 0;
+                                cand = Math.tanh(xg[2 * hidden + i] + rh + bh);
+                            }
+                            newH[i] = (float) ((1 - z) * cand
+                                + z * h[b * hidden + i]);
+                        }
+                    } else if ("LSTM".equals(op)) {
+                        for (int i = 0; i < hidden; i++) {
+                            double ii = sigmoid(xg[i] + hg[i]);
+                            double oo = sigmoid(xg[hidden + i] + hg[hidden + i]);
+                            double ff = sigmoid(xg[2 * hidden + i]
+                                + hg[2 * hidden + i]);
+                            double gg = Math.tanh(xg[3 * hidden + i]
+                                + hg[3 * hidden + i]);
+                            c[b * hidden + i] = (float) (ff * c[b * hidden + i]
+                                + ii * gg);
+                            newH[i] = (float) (oo
+                                * Math.tanh(c[b * hidden + i]));
+                        }
+                    } else {
+                        boolean relu = n.attrs.get("activation") instanceof String
+                            && "Relu".equals(n.attrs.get("activation"));
+                        for (int i = 0; i < hidden; i++) {
+                            double v = xg[i] + hg[i];
+                            newH[i] = (float) (relu ? Math.max(0, v)
+                                : Math.tanh(v));
+                        }
+                    }
+                    System.arraycopy(newH, 0, h, b * hidden, hidden);
+                    System.arraycopy(newH, 0, y.data,
+                        ((t * batch + b) * numDir + d) * hidden, hidden);
+                }
+            }
+            System.arraycopy(h, 0, finalH, d * batch * hidden, h.length);
+            System.arraycopy(c, 0, finalC, d * batch * hidden, c.length);
         }
         put(env, n, 0, y);
-        Tensor yh = new Tensor(new int[]{1, batch, hidden}, h.clone());
-        put(env, n, 1, yh);
+        put(env, n, 1, new Tensor(new int[]{numDir, batch, hidden}, finalH));
         if ("LSTM".equals(op))
-            put(env, n, 2, new Tensor(new int[]{1, batch, hidden}, c.clone()));
+            put(env, n, 2, new Tensor(new int[]{numDir, batch, hidden}, finalC));
+    }
+    /** Resize: nearest/linear、scales入力またはsizes入力、axes属性対応 */
+    static Tensor resize(Node n, Map<String, Tensor> env) throws IOException {
+        Tensor x = get(env, n, 0);
+        String mode = n.attrs.get("mode") instanceof String
+            ? (String) n.attrs.get("mode") : "nearest";
+        long[] axesAttr = attrInts(n, "axes");
+        int rank = x.rank();
+        int[] axes;
+        if (axesAttr != null) {
+            axes = new int[axesAttr.length];
+            for (int i = 0; i < axes.length; i++) {
+                axes[i] = (int) axesAttr[i];
+                if (axes[i] < 0) axes[i] += rank;
+            }
+        } else {
+            axes = new int[rank];
+            for (int i = 0; i < rank; i++) axes[i] = i;
+        }
+        // 入力: [X, roi, scales, sizes]（opsetにより位置が違う）
+        Tensor scales = null, sizes = null;
+        for (int i = 1; i < n.inputs.size(); i++) {
+            Tensor t = get(env, n, i);
+            if (t == null) continue;
+            if (t.ldata != null && t.ldata.length > 0) sizes = t;
+            else if (t.data.length > 0 && i >= 2) scales = t;
+        }
+        int[] outShape = x.shape.clone();
+        if (sizes != null) {
+            for (int i = 0; i < axes.length && i < sizes.ldata.length; i++)
+                outShape[axes[i]] = (int) sizes.ldata[i];
+        } else if (scales != null) {
+            for (int i = 0; i < axes.length && i < scales.data.length; i++)
+                outShape[axes[i]] = Math.max(1,
+                    (int) Math.floor(x.shape[axes[i]] * scales.data[i]));
+        } else {
+            throw new UnsupportedOpException("ONNX: Resize scales/sizesなし");
+        }
+        Tensor out = new Tensor(outShape);
+        int[] inStrides = strides(x.shape);
+        int[] outStrides = strides(outShape);
+        boolean linear = "linear".equals(mode);
+        for (int idx = 0; idx < out.data.length; idx++) {
+            int rem = idx;
+            int[] coord = new int[rank];
+            for (int d = 0; d < rank; d++) {
+                coord[d] = outStrides[d] == 0 ? 0 : rem / outStrides[d];
+                rem -= coord[d] * outStrides[d];
+            }
+            if (!linear) {
+                int pos = 0;
+                for (int d = 0; d < rank; d++) {
+                    int src = outShape[d] == x.shape[d] ? coord[d]
+                        : Math.min(x.shape[d] - 1,
+                            (int) ((long) coord[d] * x.shape[d] / outShape[d]));
+                    pos += src * inStrides[d];
+                }
+                out.data[idx] = x.data[pos];
+            } else {
+                // 各軸で線形補間（最大2^rank点）
+                double[] srcCoord = new double[rank];
+                int[] lo = new int[rank];
+                double[] frac = new double[rank];
+                for (int d = 0; d < rank; d++) {
+                    if (outShape[d] == x.shape[d] || x.shape[d] == 1) {
+                        srcCoord[d] = Math.min(coord[d], x.shape[d] - 1);
+                    } else {
+                        srcCoord[d] = (coord[d] + 0.5)
+                            * (double) x.shape[d] / outShape[d] - 0.5;
+                        srcCoord[d] = Math.max(0,
+                            Math.min(x.shape[d] - 1, srcCoord[d]));
+                    }
+                    lo[d] = (int) Math.floor(srcCoord[d]);
+                    frac[d] = srcCoord[d] - lo[d];
+                }
+                double sum = 0;
+                int corners = 1 << rank;
+                for (int mask = 0; mask < corners; mask++) {
+                    double weight = 1;
+                    int pos = 0;
+                    for (int d = 0; d < rank; d++) {
+                        boolean hi = (mask & (1 << d)) != 0;
+                        int c = Math.min(x.shape[d] - 1, lo[d] + (hi ? 1 : 0));
+                        weight *= hi ? frac[d] : 1 - frac[d];
+                        pos += c * inStrides[d];
+                    }
+                    sum += weight * x.data[pos];
+                }
+                out.data[idx] = (float) sum;
+            }
+        }
+        return out;
     }
     static double sigmoid(double x) { return 1 / (1 + Math.exp(-x)); }
     static Tensor layerNorm(Node n, Map<String, Tensor> env) throws IOException {

@@ -15,7 +15,9 @@ import java.util.*;
 public class NoteEditActivity extends Activity {
     static final int REQ_BANK = 1, REQ_SDE = 2, REQ_WAV = 3, REQ_SDE_OUT = 4,
         REQ_SDP_OUT = 5, REQ_SDP_IN = 6, REQ_UST_IN = 7, REQ_UST_OUT = 8,
-        REQ_MIDI_IN = 9, REQ_MIDI_OUT = 10, REQ_SDP_DUP = 11;
+        REQ_MIDI_IN = 9, REQ_MIDI_OUT = 10, REQ_SDP_DUP = 11,
+        REQ_ACCOMP = 12, REQ_USTX_IN = 13, REQ_STEM_VOCAL = 14,
+        REQ_STEM_ACCOMP = 15;
 
     static class Note {
         double beat, len = 1; int midi; String lyric = "あ", flags = "";
@@ -256,6 +258,15 @@ public class NoteEditActivity extends Activity {
         super.onPause();
         handler.removeCallbacks(autosaveRunnable);
         writeAutosaveNow();   // バックグラウンド移行前に確実に残す
+        long now = System.currentTimeMillis();
+        long addMin = (now - editStartMs) / 60000;
+        if (addMin > 0) {
+            SharedPreferences p = getSharedPreferences("syndroid",
+                MODE_PRIVATE);
+            p.edit().putLong("totalEditMinutes",
+                p.getLong("totalEditMinutes", 0) + addMin).apply();
+            editStartMs = now;
+        }
     }
 
     /** 曲情報（ノート数・小節・秒）をステータス行に表示 */
@@ -350,6 +361,24 @@ public class NoteEditActivity extends Activity {
     String lineUnuSingerId = "";
     boolean guideOn = false;   // ガイド録音を再生に重ねる
     double[] guideSamples;
+    // v1.4.0-beta.2
+    double[] accompL, accompR;
+    String accompName = "";
+    final Mixer.Settings mixer = new Mixer.Settings();
+    boolean harmonyOn = false;
+    int harmonyInterval = -3;
+    double harmonyVol = 0.7;
+    boolean oneHandMode = false;
+    int accentIndex = -1;      // -1=テーマ標準
+    boolean swipeTab = true;
+    String metaAuthor = "", metaComment = "", metaGenre = "";
+    volatile double[] lastRenderMono;
+    long editStartMs = System.currentTimeMillis();
+    boolean practiceOn = false;
+    int practiceRepeat = 0, practiceTotal = 5;
+    double practiceStartSpeed = 0.6, practiceTargetSpeed = 1.0;
+    double practiceRestartBeat = -1;
+    LinearLayout oneHandBar;
     String timeSigLabel = "4/4";
     boolean showBarNumbers = true;  // 39
     boolean showNoteNames = true;   // 40
@@ -452,6 +481,11 @@ public class NoteEditActivity extends Activity {
         loadGodSettings();
         selected = null;
         buildUi();
+        if (!accompName.isEmpty()) {
+            new Thread(new Runnable() { public void run() {
+                loadAccompFile();
+            } }).start();
+        }
         if (saved != null && saved.getByteArray("stateProject") != null) {
             restoreInstanceState(saved);
             return;
@@ -584,6 +618,7 @@ public class NoteEditActivity extends Activity {
         p.engineId = currentEngine.id;
         p.portamentoMs = portamentoMs;
         p.aliasMode = aliasMode.id;
+        p.author = metaAuthor; p.comment = metaComment; p.genre = metaGenre;
         for (Note n : notes) {
             Sdp.NoteData nd = new Sdp.NoteData();
             nd.beat = n.beat; nd.len = n.len; nd.midi = n.midi;
@@ -617,6 +652,9 @@ public class NoteEditActivity extends Activity {
         lastBpmText = bpmField != null ? bpmField.getText().toString() : "120";
         portamentoMs = p.portamentoMs;
         aliasMode = Voicebank.ResolveMode.fromId(p.aliasMode);
+        metaAuthor = p.author != null ? p.author : "";
+        metaComment = p.comment != null ? p.comment : "";
+        metaGenre = p.genre != null ? p.genre : "";
         for (Sde s : engines) if (s.id.equals(p.engineId)) {
             currentEngine = s; saveEnginePref();
         }
@@ -673,7 +711,10 @@ public class NoteEditActivity extends Activity {
                 while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
                 in.close();
                 byte[] bytes = bos.toByteArray();
-                final Sdp.ProjectData p = Ust.looksLikeUst(bytes)
+                final Sdp.ProjectData p = Ustx.looksLikeUstx(bytes)
+                    ? Ustx.parse(bytes,
+                        f.getName().replaceAll("(?i)\\.ustx$", ""))
+                    : Ust.looksLikeUst(bytes)
                     ? Ust.parse(bytes, f.getName().replaceAll("(?i)\\.ust$", ""))
                     : Sdp.parse(bytes);
                 runOnUiThread(new Runnable() { public void run() {
@@ -720,10 +761,10 @@ public class NoteEditActivity extends Activity {
 
     // ---------- UI ----------
     int themeSurfaceColor() {
-        return darkTheme() ? 0xFF3A3A3A : 0xFFFFFDF8;
+        return darkTheme() ? 0xFF2E2E33 : 0xFFFFFDF8;
     }
     int themeStrokeColor() {
-        return darkTheme() ? 0xFF8A8A8A
+        return darkTheme() ? 0xFF5A5A66
             : themeIndex == 2 ? 0xFF9575CD : 0xFFB8A88F;
     }
     int themeTextColor() {
@@ -828,6 +869,23 @@ public class NoteEditActivity extends Activity {
         barBands = p.getBoolean("barBands", true);
         guideOn = p.getBoolean("guideOn", false);
         timeSigLabel = p.getString("timeSigLabel", "4/4");
+        mixer.vocalVol = p.getFloat("mixVocal", 1f);
+        mixer.accompVol = p.getFloat("mixAccomp", 0.8f);
+        mixer.guideVol = p.getFloat("mixGuide", 0.8f);
+        mixer.metroVol = p.getFloat("mixMetro", 1f);
+        mixer.accompOffsetSec = p.getFloat("mixOffset", 0f);
+        mixer.accompOn = p.getBoolean("mixAccompOn", true);
+        mixer.compressor = p.getFloat("mixComp", 0f);
+        mixer.deesser = p.getFloat("mixDeess", 0f);
+        mixer.limiterOn = p.getBoolean("mixLimiter", true);
+        mixer.sanitize();
+        harmonyOn = p.getBoolean("harmonyOn", false);
+        harmonyInterval = p.getInt("harmonyInterval", -3);
+        harmonyVol = p.getFloat("harmonyVol", 0.7f);
+        oneHandMode = p.getBoolean("oneHandMode", false);
+        accentIndex = p.getInt("accentIndex", -1);
+        swipeTab = p.getBoolean("swipeTab", true);
+        accompName = p.getString("accompName", "");
         applyDisplaySettings();
     }
     void saveGodSettings() {
@@ -862,6 +920,22 @@ public class NoteEditActivity extends Activity {
             .putBoolean("barBands", barBands)
             .putBoolean("guideOn", guideOn)
             .putString("timeSigLabel", timeSigLabel)
+            .putFloat("mixVocal", (float) mixer.vocalVol)
+            .putFloat("mixAccomp", (float) mixer.accompVol)
+            .putFloat("mixGuide", (float) mixer.guideVol)
+            .putFloat("mixMetro", (float) mixer.metroVol)
+            .putFloat("mixOffset", (float) mixer.accompOffsetSec)
+            .putBoolean("mixAccompOn", mixer.accompOn)
+            .putFloat("mixComp", (float) mixer.compressor)
+            .putFloat("mixDeess", (float) mixer.deesser)
+            .putBoolean("mixLimiter", mixer.limiterOn)
+            .putBoolean("harmonyOn", harmonyOn)
+            .putInt("harmonyInterval", harmonyInterval)
+            .putFloat("harmonyVol", (float) harmonyVol)
+            .putBoolean("oneHandMode", oneHandMode)
+            .putInt("accentIndex", accentIndex)
+            .putBoolean("swipeTab", swipeTab)
+            .putString("accompName", accompName)
             .apply();
     }
     void applyDisplaySettings() {
@@ -884,7 +958,7 @@ public class NoteEditActivity extends Activity {
     }
     int themeMenuColor() {
         // OpenUtau風: 明るいグレー基調＋ピンク差し色 / 従来: 紫
-        return darkTheme() ? 0xFF262626
+        return darkTheme() ? 0xFF1C1C21
             : themeIndex == 2 ? 0xFF6200EE
             : themeIndex == 4 ? 0xFFFAF3E8 : 0xFFF7F1E3;
     }
@@ -892,11 +966,13 @@ public class NoteEditActivity extends Activity {
         return darkTheme() || themeIndex == 2 ? 0xFFFFFFFF : 0xFF333333;
     }
     int themeBarColor() {
-        return darkTheme() ? 0xFF303030
+        return darkTheme() ? 0xFF24242A
             : themeIndex == 2 ? 0xFFF3E5F5
             : themeIndex == 4 ? 0xFFF3E9D8 : 0xFFFBF7EE;
     }
     int themeAccentColor() {
+        if (accentIndex >= 0 && accentIndex < Beta2.ACCENT_COLORS.length)
+            return Beta2.ACCENT_COLORS[accentIndex];
         return themeIndex == 2 ? 0xFF7B1FA2
             : themeIndex == 4 ? 0xFF1E6FD9 : 0xFF3A7BD5;
     }
@@ -1244,6 +1320,7 @@ public class NoteEditActivity extends Activity {
                     if (nl != selected.len) { pushHistory(); selected.len = nl; }
                     else setStatus(Strings.lenClamped);
                     roll.invalidate(); bendLane.invalidate(); } } }),
+            btn(L("長さ…", "Length…"), new View.OnClickListener() { public void onClick(View v) { showLengthPresetDialog(); } }),
             btn(L("プロパティ", "Properties"), new View.OnClickListener() { public void onClick(View v) { showNoteProperties(); } }),
             btn(Strings.deleteNote, new View.OnClickListener() { public void onClick(View v) { deleteSelected(); } })
         );
@@ -1278,6 +1355,44 @@ public class NoteEditActivity extends Activity {
         root.addView(morePage, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        // ===== 片手操作バー（下部に主要操作） =====
+        if (oneHandMode) {
+            oneHandBar = new LinearLayout(this);
+            oneHandBar.setOrientation(LinearLayout.HORIZONTAL);
+            oneHandBar.setBackgroundColor(themeMenuColor());
+            oneHandBar.setPadding(dp(4), dp(3), dp(4), dp(3));
+            Button ohPlay = btn(Strings.play, new View.OnClickListener() {
+                public void onClick(View v) {
+                    if (playing) stopPlay(); else startPlay();
+                }
+            });
+            ohPlay.setBackground(roundBg(themeAccentColor(), 8));
+            ohPlay.setTextColor(0xFFFFFFFF);
+            ohPlay.setTypeface(Typeface.DEFAULT_BOLD);
+            oneHandBar.addView(ohPlay, new LinearLayout.LayoutParams(
+                0, dp(56), 1.4f));
+            oneHandBar.addView(btn(L("最初へ", "Start"),
+                new View.OnClickListener() {
+                    public void onClick(View v) { seekToStart(); }
+                }), new LinearLayout.LayoutParams(0, dp(56), 1f));
+            oneHandBar.addView(btn(L("最後へ", "End"),
+                new View.OnClickListener() {
+                    public void onClick(View v) { seekToEnd(); }
+                }), new LinearLayout.LayoutParams(0, dp(56), 1f));
+            oneHandBar.addView(btn(L("戻す", "Undo"),
+                new View.OnClickListener() {
+                    public void onClick(View v) { doUndo(); }
+                }), new LinearLayout.LayoutParams(0, dp(56), 1f));
+            oneHandBar.addView(btn(L("ツール切替", "Tool"),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        setTool((currentTool + 1) % 4);
+                    }
+                }), new LinearLayout.LayoutParams(0, dp(56), 1f));
+            root.addView(oneHandBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
         // ===== 下部タブバー =====
         LinearLayout tabBar = new LinearLayout(this);
         tabBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -1301,6 +1416,22 @@ public class NoteEditActivity extends Activity {
         root.addView(tabBar, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT));
+        // スワイプでタブ切替（タブバー上の左右フリック）
+        tabBar.setOnTouchListener(new View.OnTouchListener() {
+            float downX = 0;
+            public boolean onTouch(View v, MotionEvent ev) {
+                if (!swipeTab) return false;
+                if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    downX = ev.getX();
+                } else if (ev.getActionMasked()
+                        == MotionEvent.ACTION_UP) {
+                    float dx = ev.getX() - downX;
+                    if (dx < -dp(60) && currentTab == 0) selectTab(1);
+                    else if (dx > dp(60) && currentTab == 1) selectTab(0);
+                }
+                return false;
+            }
+        });
         BetaUi.applyTextScale(root, BetaUi.textScale(this));
         setContentView(root);
         selectTab(0);
@@ -1663,6 +1794,30 @@ public class NoteEditActivity extends Activity {
             beta.add(0, 3011, 11, L("シンガー試聴", "Preview Singer"));
             beta.add(0, 3012, 12, L("設定の書き出し/読み込み…", "Export/Import Settings…"));
             beta.add(0, 3013, 13, L("文字サイズ…", "Text Size…"));
+            beta.add(0, 3100, 14, L("ハーモニー自動生成…", "Auto Harmony…"));
+            beta.add(0, 3101, 15, L("アルペジオ生成…", "Arpeggio…"));
+            beta.add(0, 3102, 16, L("リズムパターン…", "Rhythm Pattern…"));
+            beta.add(0, 3103, 17, L("フレーズ色分け", "Phrase Coloring"));
+            beta.add(0, 3104, 18, L("歌詞変換（漢字/英語）…", "Lyric Convert…"));
+            beta.add(0, 3105, 19, L("ブレス自動提案", "Suggest Breaths"));
+            beta.add(0, 3106, 20, L("語尾処理プリセット…", "Ending Preset…"));
+            beta.add(0, 3107, 21, L("伴奏トラック…", "Accompaniment…"));
+            beta.add(0, 3108, 22, L("簡易ミキサー…", "Mixer…"));
+            beta.add(0, 3109, 23, L("マスタリング…", "Mastering…"));
+            beta.add(0, 3110, 24, L("ステム書き出し…", "Export Stems…"));
+            beta.add(0, 3111, 25, L("スペクトラム/波形…", "Spectrum/Waveform…"));
+            beta.add(0, 3112, 26, L("シンガーライブラリ…", "Singer Library…"));
+            beta.add(0, 3113, 27, L("エンジン聴き比べ…", "Compare Engines…"));
+            beta.add(0, 3114, 28, L("プロジェクト一覧…", "Project List…"));
+            beta.add(0, 3115, 29, L("USTX読み込み…", "Import USTX…"));
+            beta.add(0, 3116, 30, L("プロジェクト情報（作者等）…", "Project Info…"));
+            beta.add(0, 3117, 31, L("片手操作モード", "One-hand Mode"));
+            beta.add(0, 3118, 32, L("アクセントカラー…", "Accent Color…"));
+            beta.add(0, 3119, 33, L("ノート長プリセット…", "Note Length Preset…"));
+            beta.add(0, 3120, 34, L("スワイプでタブ切替", "Swipe Tabs"));
+            beta.add(0, 3121, 35, L("練習モード…", "Practice Mode…"));
+            beta.add(0, 3122, 36, L("音程トレーニング…", "Pitch Training…"));
+            beta.add(0, 3123, 37, L("統計（詳細）…", "Detailed Stats…"));
             m.add(0, 2, 4, Strings.loadSde);
             m.add(0, 30, 5, Strings.deleteEngine);
         } else if (menuIndex == 4) {
@@ -1751,6 +1906,7 @@ public class NoteEditActivity extends Activity {
     }
     /** メニュー項目の実行（ポップアップと「その他」タブで共用） */
     void handleMenuId(int id) {
+                if (id >= 3000 && id < 3200) { handleBetaMenu(id); return; }
                 if (id >= 2000) { handleGodMenu(id); return; }
                 if (id >= 1300) {
                     int idx = id - 1300;
@@ -1791,7 +1947,6 @@ public class NoteEditActivity extends Activity {
                     }
                     return;
                 }
-                if (id >= 3000 && id < 3100) { handleBetaMenu(id); return; }
                 switch (id) {
                     case 90: showNewProjectDialog(); break;
                     case 91: backToStart(); break;
@@ -2970,7 +3125,9 @@ public class NoteEditActivity extends Activity {
                 float x = xForBeat(n.beat), y = yForMidi(n.midi);
                 float w = (float)n.len * cw;
                 if (x + w < kb || x > getWidth() || y + ch < rh || y > getHeight()) continue;
-                int baseColor = noteColorMode == 1
+                int baseColor = noteColorMode == 3
+                    ? Beta2.phraseColor(phraseIdOf(n))
+                    : noteColorMode == 1
                     ? Beta.noteColor(n.midi, n.len, 0)
                     : noteColorMode == 2
                     ? Beta.noteColor(n.midi, n.len, 1)
@@ -4547,22 +4704,81 @@ public class NoteEditActivity extends Activity {
                 return Long.compare(b.lastModified(), a.lastModified());
             }
         });
-        final File[] files = fs;
-        String[] labels = new String[files.length];
+        LinearLayout form = dialogForm();
+        form.addView(label(L(
+            "保存のたびに自動で残る世代バックアップです（最大5世代）。",
+            "Generation backups kept on each save (up to 5).")));
         java.text.SimpleDateFormat fmt =
             new java.text.SimpleDateFormat("MM/dd HH:mm:ss", Locale.ROOT);
-        for (int i = 0; i < files.length; i++)
-            labels[i] = files[i].getName() + "\n"
-                + fmt.format(new java.util.Date(files[i].lastModified()));
+        final AlertDialog[] holder = new AlertDialog[1];
+        for (final File f : fs) {
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setPadding(dp(6), dp(6), dp(6), dp(6));
+            MiniRollView mini = new MiniRollView();
+            mini.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+            try {
+                FileInputStream in = new FileInputStream(f);
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[65536]; int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                in.close();
+                mini.data = Sdp.parse(bos.toByteArray()).notes;
+            } catch (Exception ignored) {}
+            item.addView(mini);
+            item.addView(label(f.getName() + "\n"
+                + fmt.format(new java.util.Date(f.lastModified()))
+                + " / " + Beta2.formatBytes(f.length())));
+            LinearLayout btns = new LinearLayout(this);
+            btns.setOrientation(LinearLayout.HORIZONTAL);
+            btns.addView(btn(L("復元", "Restore"),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        if (holder[0] != null) holder[0].dismiss();
+                        loadSdpFile(f);
+                        dirty = true;
+                    }
+                }));
+            btns.addView(btn(L("共有", "Share"),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        try {
+                            FileInputStream in = new FileInputStream(f);
+                            ByteArrayOutputStream bos =
+                                new ByteArrayOutputStream();
+                            byte[] buf = new byte[65536]; int n;
+                            while ((n = in.read(buf)) > 0)
+                                bos.write(buf, 0, n);
+                            in.close();
+                            BetaUi.shareBytes(NoteEditActivity.this,
+                                f.getName(), bos.toByteArray(),
+                                "application/octet-stream");
+                        } catch (Exception e) {
+                            setStatus(Strings.projectSaveFail(
+                                e.getMessage()));
+                        }
+                    }
+                }));
+            btns.addView(btn(L("削除", "Delete"),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        f.delete();
+                        if (holder[0] != null) holder[0].dismiss();
+                        showBackupDialog();
+                    }
+                }));
+            item.addView(btns);
+            form.addView(item);
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(form);
         AlertDialog d = new AlertDialog.Builder(this)
-            .setTitle(L("バックアップから復元", "Restore from Backup"))
-            .setItems(labels, new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface dlg, int which) {
-                    loadSdpFile(files[which]);
-                    dirty = true;
-                }
-            })
-            .setNegativeButton(Strings.cancel, null).create();
+            .setTitle(L("自動バックアップ世代管理",
+                "Auto Backup Generations"))
+            .setView(scroll)
+            .setPositiveButton(L("閉じる", "Close"), null).create();
+        holder[0] = d;
         showAnimated(d);
     }
 
@@ -5167,6 +5383,31 @@ public class NoteEditActivity extends Activity {
         moreButton(form, L("シンガー試聴", "Preview Singer"), 3011);
         moreButton(form, L("設定の書き出し/読み込み…", "Export/Import Settings…"), 3012);
         moreButton(form, L("文字サイズ…", "Text Size…"), 3013);
+        omHeader(form, L("ベータ機能2", "Beta Features 2"));
+        moreButton(form, L("ハーモニー自動生成…", "Auto Harmony…"), 3100);
+        moreButton(form, L("アルペジオ生成…", "Arpeggio…"), 3101);
+        moreButton(form, L("リズムパターン…", "Rhythm Pattern…"), 3102);
+        moreButton(form, L("フレーズ色分け", "Phrase Coloring"), 3103);
+        moreButton(form, L("歌詞変換（漢字/英語）…", "Lyric Convert…"), 3104);
+        moreButton(form, L("ブレス自動提案", "Suggest Breaths"), 3105);
+        moreButton(form, L("語尾処理プリセット…", "Ending Preset…"), 3106);
+        moreButton(form, L("伴奏トラック…", "Accompaniment…"), 3107);
+        moreButton(form, L("簡易ミキサー…", "Mixer…"), 3108);
+        moreButton(form, L("マスタリング…", "Mastering…"), 3109);
+        moreButton(form, L("ステム書き出し…", "Export Stems…"), 3110);
+        moreButton(form, L("スペクトラム/波形…", "Spectrum/Waveform…"), 3111);
+        moreButton(form, L("シンガーライブラリ…", "Singer Library…"), 3112);
+        moreButton(form, L("エンジン聴き比べ…", "Compare Engines…"), 3113);
+        moreButton(form, L("プロジェクト一覧…", "Project List…"), 3114);
+        moreButton(form, L("USTX読み込み…", "Import USTX…"), 3115);
+        moreButton(form, L("プロジェクト情報（作者等）…", "Project Info…"), 3116);
+        moreButton(form, L("片手操作モード", "One-hand Mode"), 3117);
+        moreButton(form, L("アクセントカラー…", "Accent Color…"), 3118);
+        moreButton(form, L("ノート長プリセット…", "Note Length Preset…"), 3119);
+        moreButton(form, L("スワイプでタブ切替", "Swipe Tabs"), 3120);
+        moreButton(form, L("練習モード…", "Practice Mode…"), 3121);
+        moreButton(form, L("音程トレーニング…", "Pitch Training…"), 3122);
+        moreButton(form, L("統計（詳細）…", "Detailed Stats…"), 3123);
         omHeader(form, L("設定・ヘルプ", "Settings / Help"));
         moreButton(form, L("チュートリアル", "Tutorial"), 3014);
         moreButton(form, L("ヘルプ / よくある質問", "Help / FAQ"), 3015);
@@ -5632,7 +5873,10 @@ public class NoteEditActivity extends Activity {
                 try {
                     byte[] bytes = readAll(uri);
                     boolean isUst = Ust.looksLikeUst(bytes);
-                    final Sdp.ProjectData proj = isUst
+                    boolean isUstx = Ustx.looksLikeUstx(bytes);
+                    final Sdp.ProjectData proj = isUstx
+                        ? Ustx.parse(bytes, projectName)
+                        : isUst
                         ? Ust.parse(bytes, projectName)
                         : Sdp.parse(bytes);
                     if (!isUst)
@@ -5672,14 +5916,12 @@ public class NoteEditActivity extends Activity {
             new Thread(new Runnable() { public void run() {
                 try {
                     double[] mono = renderSong(renderDialog);
-                    if (fxActive()) {
-                        double[][] stereo = Fx.process(mono,
-                            FaveEngine.SR, fx);
-                        writeAll(uri, Voicebank.encodeWavStereo(
-                            stereo[0], stereo[1]));
-                    } else {
-                        writeAll(uri, Voicebank.encodeWav(mono));
-                    }
+                    for (int i = 0; i < mono.length; i++)
+                        mono[i] *= mixer.vocalVol;
+                    double[][] stereo = Fx.process(mono, FaveEngine.SR, fx);
+                    stereo = applyAccompAndMaster(stereo);
+                    writeAll(uri, Voicebank.encodeWavStereo(
+                        stereo[0], stereo[1]));
                     renderDialog.finish();
                     setStatus(lastMissingCount > 0
                         ? Strings.aliasMissing(lastMissingCount)
@@ -5689,6 +5931,87 @@ public class NoteEditActivity extends Activity {
                     setStatus(Strings.renderCancelled);
                 } catch (Exception e) {
                     renderDialog.finish();
+                    setStatus(Strings.wavExportFail(e.getMessage()));
+                }
+            } }).start();
+        } else if (req == REQ_ACCOMP) {
+            final String name = displayName(uri, "accomp");
+            setStatus(L("伴奏を読み込んでいます…", "Loading accompaniment…"));
+            new Thread(new Runnable() { public void run() {
+                try {
+                    byte[] bytes = readAll(uri);
+                    double[][] decoded = decodeAudioBytes(bytes, name);
+                    accompL = decoded[0]; accompR = decoded[1];
+                    accompName = name;
+                    saveAccompFile(bytes, name);
+                    saveGodSettings();
+                    setStatus(L("伴奏を読み込みました: ",
+                        "Accompaniment loaded: ") + name);
+                } catch (final Throwable e) {
+                    setStatus(L("伴奏を読めませんでした（WAV/MP3対応）: ",
+                        "Could not load accompaniment (WAV/MP3): ")
+                        + errMsg(e));
+                }
+            } }).start();
+        } else if (req == REQ_USTX_IN) {
+            new Thread(new Runnable() { public void run() {
+                try {
+                    byte[] bytes = readAll(uri);
+                    String name = displayName(uri, "USTX")
+                        .replaceAll("(?i)\\.ustx$", "");
+                    final Sdp.ProjectData proj = Ustx.parse(bytes, name);
+                    runOnUiThread(new Runnable() { public void run() {
+                        applyProjectData(proj);
+                        setStatus(L("USTXを読み込みました: ",
+                            "USTX imported: ") + proj.name
+                            + " (" + proj.notes.size() + ")");
+                    } });
+                } catch (final Throwable e) {
+                    runOnUiThread(new Runnable() { public void run() {
+                        setStatus(L("USTXを読めませんでした: ",
+                            "Could not import USTX: ") + errMsg(e));
+                    } });
+                }
+            } }).start();
+        } else if (req == REQ_STEM_VOCAL) {
+            setStatus(Strings.exportingWav);
+            final RenderDialog renderDialog = new RenderDialog();
+            renderDialog.begin();
+            new Thread(new Runnable() { public void run() {
+                try {
+                    double[] mono = renderSong(renderDialog);
+                    for (int i = 0; i < mono.length; i++)
+                        mono[i] *= mixer.vocalVol;
+                    double[][] stereo = Fx.process(mono, FaveEngine.SR, fx);
+                    Mixer.master(stereo[0], stereo[1], FaveEngine.SR, mixer);
+                    writeAll(uri, Voicebank.encodeWavStereo(
+                        stereo[0], stereo[1]));
+                    renderDialog.finish();
+                    setStatus(L("ボーカルステムを書き出しました",
+                        "Vocal stem exported"));
+                } catch (Exception e) {
+                    renderDialog.finish();
+                    setStatus(Strings.wavExportFail(e.getMessage()));
+                }
+            } }).start();
+        } else if (req == REQ_STEM_ACCOMP) {
+            new Thread(new Runnable() { public void run() {
+                try {
+                    if (accompL == null) loadAccompFile();
+                    if (accompL == null) {
+                        setStatus(L("伴奏が読み込まれていません",
+                            "No accompaniment loaded"));
+                        return;
+                    }
+                    int len = Mixer.mixLength(0, accompL.length,
+                        FaveEngine.SR, mixer.accompOffsetSec);
+                    double[][] stem = Mixer.accompStem(accompL, accompR,
+                        Math.max(len, 1), FaveEngine.SR, mixer.accompVol,
+                        mixer.accompOffsetSec);
+                    writeAll(uri, Voicebank.encodeWavStereo(stem[0], stem[1]));
+                    setStatus(L("伴奏ステムを書き出しました",
+                        "Accompaniment stem exported"));
+                } catch (Exception e) {
                     setStatus(Strings.wavExportFail(e.getMessage()));
                 }
             } }).start();
@@ -5850,6 +6173,48 @@ public class NoteEditActivity extends Activity {
     /** bpmOverride は再生速度適用後の実効BPM（WAV書き出しは通常BPM） */
     double[] renderSong(RenderProgress progress, double bpmOverride)
             throws IOException {
+        double[] mono = renderSongInternal(progress, bpmOverride);
+        if (harmonyOn && !notes.isEmpty()) {
+            // ハーモニー: ノート列を差し替えて同じ経路でレンダリングし混ぜる
+            List<Note> saved = new ArrayList<Note>(notes);
+            try {
+                List<Sdp.NoteData> src = new ArrayList<Sdp.NoteData>();
+                for (Note n : saved) {
+                    Sdp.NoteData nd = new Sdp.NoteData();
+                    nd.beat = n.beat; nd.len = n.len; nd.midi = n.midi;
+                    nd.lyric = n.lyric; nd.flags = n.flags;
+                    src.add(nd);
+                }
+                List<Sdp.NoteData> harm = Beta2.harmony(src,
+                    harmonyInterval, true);
+                notes.clear();
+                for (int i = 0; i < harm.size(); i++) {
+                    Note hn = saved.get(i).copy();
+                    hn.midi = harm.get(i).midi;
+                    notes.add(hn);
+                }
+                double[] harmMono = renderSongInternal(progress, bpmOverride);
+                int len = Math.max(mono.length, harmMono.length);
+                double[] mixed = new double[len];
+                System.arraycopy(mono, 0, mixed, 0, mono.length);
+                for (int i = 0; i < harmMono.length; i++)
+                    mixed[i] += harmMono[i] * harmonyVol;
+                double peak = 0;
+                for (double v : mixed) peak = Math.max(peak, Math.abs(v));
+                if (peak > 0.95)
+                    for (int i = 0; i < mixed.length; i++)
+                        mixed[i] *= 0.95 / peak;
+                mono = mixed;
+            } finally {
+                notes.clear();
+                notes.addAll(saved);
+            }
+        }
+        lastRenderMono = mono;
+        return mono;
+    }
+    double[] renderSongInternal(RenderProgress progress, double bpmOverride)
+            throws IOException {
         applyFieldsSilent();
         if (useLineUnu && lineUnuEngine != null && lineUnuEngine.ready()) {
             Sdp.ProjectData proj = toProjectData();
@@ -5858,7 +6223,15 @@ public class NoteEditActivity extends Activity {
             double totalBeat = 0;
             for (Note n : notes) totalBeat = Math.max(totalBeat, n.beat + n.len);
             lastTotalBeat = totalBeat;
-            return LineUnu.synthesize(lineUnuEngine, proj);
+            final RenderProgress rp = progress;
+            return LineUnu.synthesize(lineUnuEngine, proj,
+                rp == null ? null : new LineUnu.Progress() {
+                    public void onProgress(double ratio, String stage)
+                            throws IOException {
+                        if (rp.isCancelled()) throw new RenderCancelled();
+                        rp.onProgress((int) (ratio * 100), 100);
+                    }
+                });
         }
         List<Note> sorted = new ArrayList<Note>(notes);
         Collections.sort(sorted, new Comparator<Note>() {
@@ -6055,14 +6428,20 @@ public class NoteEditActivity extends Activity {
             AudioTrack tr = null;
             try {
                 double[] mono = renderSong(renderDialog, activeBpm);
-                if (metronomeOn)
-                    Playback.addMetronomeClicks(mono, FaveEngine.SR,
+                if (metronomeOn) {
+                    double[] clicks = new double[mono.length];
+                    Playback.addMetronomeClicks(clicks, FaveEngine.SR,
                         activeBpm, beatsPerBar, lastTotalBeat);
+                    for (int i = 0; i < mono.length; i++)
+                        mono[i] += clicks[i] * mixer.metroVol;
+                }
                 if (guideOn && guideSamples != null) {
                     for (int i = 0; i < Math.min(mono.length, guideSamples.length); i++)
-                        mono[i] += guideSamples[i] * 0.8;
+                        mono[i] += guideSamples[i] * mixer.guideVol;
                 }
+                for (int i = 0; i < mono.length; i++) mono[i] *= mixer.vocalVol;
                 double[][] stereo = Fx.process(mono, FaveEngine.SR, fx);
+                stereo = applyAccompAndMaster(stereo);
                 double trackGain = trackMuted ? 0 : trackVolume;
                 for (int i = 0; i < stereo[0].length; i++) {
                     stereo[0][i] *= trackGain;
@@ -6142,6 +6521,25 @@ public class NoteEditActivity extends Activity {
                         try { tr.flush(); } catch (Exception ignored) {}
                     }
                     if (pos >= rangeEnd) {
+                        if (practiceOn && practiceRepeat + 1 < practiceTotal) {
+                            practiceRepeat++;
+                            final double sp = Beta2.practiceSpeed(
+                                practiceStartSpeed, practiceTargetSpeed,
+                                practiceRepeat, practiceTotal);
+                            // 新しい速度で再レンダリングして区間頭から再生
+                            practiceRestartBeat = rangeStart
+                                / (double) FaveEngine.SR * activeBpm / 60.0;
+                            playSamplePos = rangeStart;
+                            runOnUiThread(new Runnable() { public void run() {
+                                setPlaySpeed(sp);
+                                setStatus(L("練習モード ", "Practice ")
+                                    + (practiceRepeat + 1) + "/"
+                                    + practiceTotal + " "
+                                    + Playback.speedLabel(sp));
+                            } });
+                            break;
+                        }
+                        if (practiceOn) practiceOn = false;
                         if (loop) { pos = rangeStart; playSamplePos = pos; continue; }
                         break;
                     }
@@ -6183,6 +6581,11 @@ public class NoteEditActivity extends Activity {
                     updateTimeLabel();
                     if (roll != null) roll.invalidate();
                     if (bendLane != null) bendLane.invalidate();
+                    if (practiceOn && practiceRestartBeat >= 0) {
+                        playheadBeat = practiceRestartBeat;
+                        practiceRestartBeat = -1;
+                        startPlay();
+                    }
                 } });
             }
         } }).start();
@@ -6261,6 +6664,47 @@ public class NoteEditActivity extends Activity {
             case 3013: showTextSizeDialog(); break;
             case 3014: BetaUi.showTutorial(this, null); break;
             case 3015: BetaUi.showFaq(this); break;
+            case 3100: showHarmonyDialog(); break;
+            case 3101: showArpeggioDialog(); break;
+            case 3102: showRhythmDialog(); break;
+            case 3103:
+                noteColorMode = noteColorMode == 3 ? 0 : 3;
+                saveGodSettings();
+                if (roll != null) roll.invalidate();
+                setStatus(L("フレーズ色分け: ", "Phrase coloring: ")
+                    + (noteColorMode == 3 ? "ON" : "OFF"));
+                break;
+            case 3104: showLyricConvertDialog(); break;
+            case 3105: suggestBreaths(); break;
+            case 3106: showEndingDialog(); break;
+            case 3107: showAccompDialog(); break;
+            case 3108: showMixerDialog(); break;
+            case 3109: showMasteringDialog(); break;
+            case 3110: showStemDialog(); break;
+            case 3111: showSpectrumDialog(); break;
+            case 3112: showSingerLibraryDialog(); break;
+            case 3113: showEngineCompareDialog(); break;
+            case 3114: showProjectListDialog(); break;
+            case 3115: pick(REQ_USTX_IN); break;
+            case 3116: showProjectInfoDialog(); break;
+            case 3117:
+                oneHandMode = !oneHandMode;
+                saveGodSettings();
+                rebuildUiPreserving();
+                setStatus(L("片手操作モード: ", "One-hand mode: ")
+                    + (oneHandMode ? "ON" : "OFF"));
+                break;
+            case 3118: showAccentDialog(); break;
+            case 3119: showLengthPresetDialog(); break;
+            case 3120:
+                swipeTab = !swipeTab;
+                saveGodSettings();
+                setStatus(L("スワイプでタブ切替: ", "Swipe tabs: ")
+                    + (swipeTab ? "ON" : "OFF"));
+                break;
+            case 3121: showPracticeDialog(); break;
+            case 3122: showPitchTrainingDialog(); break;
+            case 3123: showDetailedStats(); break;
         }
     }
     byte[] safeSdpBytes() {
@@ -6572,13 +7016,16 @@ public class NoteEditActivity extends Activity {
                 + (noteColorMode == 2 ? " ✓" : ""),
             L("小節ごとの色帯", "Bar color bands")
                 + (barBands ? " ✓" : ""),
+            L("フレーズで色分け", "Color by phrase")
+                + (noteColorMode == 3 ? " ✓" : ""),
         };
         AlertDialog d = new AlertDialog.Builder(this)
             .setTitle(L("ノート色分け", "Note Coloring"))
             .setItems(items, new DialogInterface.OnClickListener() {
                 public void onClick(DialogInterface dlg, int which) {
                     if (which < 3) noteColorMode = which;
-                    else barBands = !barBands;
+                    else if (which == 3) barBands = !barBands;
+                    else noteColorMode = noteColorMode == 3 ? 0 : 3;
                     saveGodSettings();
                     if (roll != null) roll.invalidate();
                 }
@@ -6593,13 +7040,11 @@ public class NoteEditActivity extends Activity {
         new Thread(new Runnable() { public void run() {
             try {
                 double[] mono = renderSong(renderDialog);
-                byte[] wav;
-                if (fxActive()) {
-                    double[][] stereo = Fx.process(mono, FaveEngine.SR, fx);
-                    wav = Voicebank.encodeWavStereo(stereo[0], stereo[1]);
-                } else {
-                    wav = Voicebank.encodeWav(mono);
-                }
+                for (int i = 0; i < mono.length; i++)
+                    mono[i] *= mixer.vocalVol;
+                double[][] stereo = Fx.process(mono, FaveEngine.SR, fx);
+                stereo = applyAccompAndMaster(stereo);
+                byte[] wav = Voicebank.encodeWavStereo(stereo[0], stereo[1]);
                 renderDialog.finish();
                 final byte[] data = wav;
                 runOnUiThread(new Runnable() { public void run() {
@@ -6797,6 +7242,1465 @@ public class NoteEditActivity extends Activity {
                 }
             })
             .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+
+    // ---------- ベータ機能2（v1.4.0-beta.2） ----------
+    int phraseIdOf(Note target) {
+        List<Sdp.NoteData> data = new ArrayList<Sdp.NoteData>();
+        int idx = -1;
+        for (Note n : notes) {
+            if (n == target) idx = data.size();
+            Sdp.NoteData nd = new Sdp.NoteData();
+            nd.beat = n.beat; nd.len = n.len; nd.midi = n.midi;
+            nd.lyric = n.lyric;
+            data.add(nd);
+        }
+        if (idx < 0) return 0;
+        return Beta2.phraseIds(data, 1.0)[idx];
+    }
+    /** 対象ノート（複数選択＞選択中＞全ノート）のNoteData列と元ノート列 */
+    List<Note> targetNotes() {
+        List<Note> out = new ArrayList<Note>();
+        if (!multiSelection.isEmpty()) out.addAll(multiSelection);
+        else if (selected != null) out.add(selected);
+        else out.addAll(notes);
+        Collections.sort(out, new Comparator<Note>() {
+            public int compare(Note a, Note b) {
+                return Double.compare(a.beat, b.beat);
+            }
+        });
+        return out;
+    }
+    List<Sdp.NoteData> toDataList(List<Note> src) {
+        List<Sdp.NoteData> out = new ArrayList<Sdp.NoteData>();
+        for (Note n : src) {
+            Sdp.NoteData nd = new Sdp.NoteData();
+            nd.beat = n.beat; nd.len = n.len; nd.midi = n.midi;
+            nd.lyric = n.lyric; nd.flags = n.flags;
+            nd.intensity = n.intensity; nd.modulation = n.modulation;
+            nd.velocity = n.velocity; nd.portamentoMs = n.portamentoMs;
+            nd.preutteranceMs = n.preutteranceMs;
+            nd.overlapMs = n.overlapMs;
+            for (PitchCurve.BendPoint b : n.bend)
+                nd.bend.add(new PitchCurve.BendPoint(b.ratio, b.cents));
+            nd.vibrato.on = n.vibrato.on;
+            nd.vibrato.depthCents = n.vibrato.depthCents;
+            nd.vibrato.periodMs = n.vibrato.periodMs;
+            nd.vibrato.startPct = n.vibrato.startPct;
+            nd.vibrato.fadeInPct = n.vibrato.fadeInPct;
+            nd.vibrato.fadeOutPct = n.vibrato.fadeOutPct;
+            nd.env.attackMs = n.env.attackMs;
+            nd.env.decayMs = n.env.decayMs;
+            nd.env.sustainPct = n.env.sustainPct;
+            nd.env.releaseMs = n.env.releaseMs;
+            out.add(nd);
+        }
+        return out;
+    }
+    Note fromData(Sdp.NoteData nd) {
+        Note n = new Note(nd.beat, nd.midi, nd.lyric);
+        n.len = nd.len; n.flags = nd.flags;
+        n.intensity = nd.intensity; n.modulation = nd.modulation;
+        n.velocity = nd.velocity; n.portamentoMs = nd.portamentoMs;
+        n.preutteranceMs = nd.preutteranceMs; n.overlapMs = nd.overlapMs;
+        for (PitchCurve.BendPoint b : nd.bend)
+            n.bend.add(new PitchCurve.BendPoint(b.ratio, b.cents));
+        n.vibrato.on = nd.vibrato.on;
+        n.vibrato.depthCents = nd.vibrato.depthCents;
+        n.vibrato.periodMs = nd.vibrato.periodMs;
+        n.vibrato.startPct = nd.vibrato.startPct;
+        n.vibrato.fadeInPct = nd.vibrato.fadeInPct;
+        n.vibrato.fadeOutPct = nd.vibrato.fadeOutPct;
+        n.env.attackMs = nd.env.attackMs; n.env.decayMs = nd.env.decayMs;
+        n.env.sustainPct = nd.env.sustainPct;
+        n.env.releaseMs = nd.env.releaseMs;
+        return n;
+    }
+    /** 対象ノートを変換結果で置き換える（Undo1回分） */
+    void replaceTargetNotes(List<Note> targets,
+            List<Sdp.NoteData> result, String doneMsg) {
+        pushHistory();
+        notes.removeAll(targets);
+        for (Sdp.NoteData nd : result) notes.add(fromData(nd));
+        Collections.sort(notes, new Comparator<Note>() {
+            public int compare(Note a, Note b) {
+                return Double.compare(a.beat, b.beat);
+            }
+        });
+        selected = null;
+        multiSelection.clear();
+        dirty = true;
+        scheduleAutosave(); syncFields(); updateSongInfo();
+        if (roll != null) roll.invalidate();
+        if (bendLane != null) bendLane.invalidate();
+        setStatus(doneMsg);
+    }
+    boolean requireNotes() {
+        if (notes.isEmpty()) {
+            setStatus(L("先にノートを置いてください",
+                "Place some notes first"));
+            return false;
+        }
+        return true;
+    }
+    void showHarmonyDialog() {
+        if (!requireNotes()) return;
+        LinearLayout form = dialogForm();
+        form.addView(label(L(
+            "再生・書き出しにハーモニーを重ねます（元のノートはそのまま）。",
+            "Adds harmony to playback/export (original notes unchanged).")));
+        final CheckBox onBox = new CheckBox(this);
+        onBox.setText(L("ハーモニーを重ねる", "Enable harmony"));
+        onBox.setChecked(harmonyOn);
+        form.addView(onBox);
+        final String[] names = {
+            L("3度下", "Third below"), L("3度上", "Third above"),
+            L("5度下", "Fifth below"), L("5度上", "Fifth above"),
+            L("オクターブ下", "Octave below"),
+            L("オクターブ上", "Octave above")};
+        final int[] intervals = {-3, 4, -7, 7, -12, 12};
+        final Spinner spinner = new Spinner(this);
+        ArrayAdapter<String> ad = new ArrayAdapter<String>(this,
+            android.R.layout.simple_spinner_item, names);
+        ad.setDropDownViewResource(
+            android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(ad);
+        for (int i = 0; i < intervals.length; i++)
+            if (intervals[i] == harmonyInterval) spinner.setSelection(i);
+        form.addView(spinner);
+        final SeekBar vol = seekRow(form, L("ハーモニー音量", "Harmony volume"),
+            0, 100, (int) Math.round(harmonyVol * 100), "%");
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("ハーモニー自動生成", "Auto Harmony"))
+            .setView(form)
+            .setPositiveButton(Strings.ok, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dlg, int w) {
+                    harmonyOn = onBox.isChecked();
+                    harmonyInterval = intervals[spinner
+                        .getSelectedItemPosition()];
+                    harmonyVol = seekValue(vol) / 100.0;
+                    saveGodSettings();
+                    setStatus(L("ハーモニー: ", "Harmony: ")
+                        + (harmonyOn ? names[spinner
+                            .getSelectedItemPosition()] : "OFF"));
+                }
+            })
+            .setNeutralButton(L("プロジェクト複製に適用",
+                    "Apply to a copy"),
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dlg, int w) {
+                        // ハーモニーノート列を曲の後ろに並べた複製を保存
+                        List<Sdp.NoteData> src = toDataList(notes);
+                        List<Sdp.NoteData> harm = Beta2.harmony(src,
+                            intervals[spinner.getSelectedItemPosition()],
+                            true);
+                        double offset = 0;
+                        for (Sdp.NoteData nd : src)
+                            offset = Math.max(offset, nd.beat + nd.len);
+                        if (beatsPerBar > 0)
+                            offset = Math.ceil(offset / beatsPerBar)
+                                * beatsPerBar;
+                        Sdp.ProjectData proj = toProjectData();
+                        proj.name = projectName + " (harmony)";
+                        for (Sdp.NoteData nd : harm) {
+                            nd.beat += offset;
+                            proj.notes.add(nd);
+                        }
+                        try {
+                            File dir = new File(getFilesDir(), "projects");
+                            dir.mkdirs();
+                            File f = new File(dir, proj.name + ".sdp");
+                            FileOutputStream fos = new FileOutputStream(f);
+                            fos.write(Sdp.toZip(proj));
+                            fos.close();
+                            setStatus(L("ハーモニー複製を保存しました: ",
+                                "Harmony copy saved: ") + f.getName());
+                        } catch (Exception e) {
+                            setStatus(Strings.projectSaveFail(
+                                e.getMessage()));
+                        }
+                    }
+                })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    void showArpeggioDialog() {
+        if (!requireNotes()) return;
+        final String[] names = {
+            L("上昇（ドミソド）", "Up"), L("下降", "Down"),
+            L("上下", "Up-down"), L("オクターブ", "Octave")};
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("アルペジオ生成（対象ノートを置き換え）",
+                "Arpeggio (replaces target notes)"))
+            .setItems(names, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dlg, int which) {
+                    List<Note> targets = targetNotes();
+                    replaceTargetNotes(targets,
+                        Beta2.arpeggio(toDataList(targets), which, 0.25),
+                        L("アルペジオを生成しました", "Arpeggio generated"));
+                }
+            })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    void showRhythmDialog() {
+        if (!requireNotes()) return;
+        final String[] names = {
+            L("8分刻みに分割", "Split into 8ths"),
+            L("16分刻みに分割", "Split into 16ths"),
+            L("シャッフル化", "Shuffle"),
+            L("三連符化", "Triplets")};
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("リズムパターン（対象ノート）",
+                "Rhythm Pattern (target notes)"))
+            .setItems(names, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dlg, int which) {
+                    List<Note> targets = targetNotes();
+                    replaceTargetNotes(targets,
+                        Beta2.rhythm(toDataList(targets), which),
+                        L("リズムを変換しました", "Rhythm transformed"));
+                }
+            })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    void showLyricConvertDialog() {
+        LinearLayout form = dialogForm();
+        form.addView(label(L(
+            "文章を入れると、変換してノートへ順番に割り当てます。",
+            "Convert text and assign it to notes in order.")));
+        final EditText input = new EditText(this);
+        styleInput(input);
+        input.setSingleLine(false);
+        input.setMinLines(3);
+        input.setHint(L("例: 今日は良い天気 / I love you",
+            "e.g. I love you"));
+        form.addView(input);
+        final TextView preview = label("");
+        form.addView(preview);
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        final int[] mode = {0};
+        btnRow.addView(btn(L("漢字→ひらがな", "Kanji→Hiragana"),
+            new View.OnClickListener() {
+                public void onClick(View v) {
+                    mode[0] = 0;
+                    String out = LyricsConvert.kanjiToHiragana(
+                        input.getText().toString());
+                    int rest = LyricsConvert.remainingKanji(out);
+                    preview.setText(out + (rest > 0
+                        ? L("\n（辞書に無い漢字が" + rest
+                            + "字残っています）",
+                            "\n(" + rest + " kanji not in dictionary)")
+                        : ""));
+                }
+            }));
+        btnRow.addView(btn(L("英語→カタカナ", "English→Katakana"),
+            new View.OnClickListener() {
+                public void onClick(View v) {
+                    mode[0] = 1;
+                    preview.setText(LyricsConvert.englishToKatakana(
+                        input.getText().toString()));
+                }
+            }));
+        form.addView(btnRow);
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("歌詞変換", "Lyric Convert"))
+            .setView(form)
+            .setPositiveButton(L("ノートに割り当て", "Assign to notes"),
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dlg, int w) {
+                        String text = input.getText().toString();
+                        String converted = mode[0] == 0
+                            ? LyricsConvert.kanjiToHiragana(text)
+                            : LyricsConvert.katakanaToHiragana(
+                                LyricsConvert.englishToKatakana(text));
+                        assignLyricsText(converted);
+                    }
+                })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    void assignLyricsText(String text) {
+        List<String> mora = new ArrayList<String>();
+        String clean = text.replaceAll("[\\s　、。！？!?.,]", "");
+        for (int i = 0; i < clean.length(); i++) {
+            char c = clean.charAt(i);
+            if ("ゃゅょぁぃぅぇぉ".indexOf(c) >= 0 && !mora.isEmpty())
+                mora.set(mora.size() - 1, mora.get(mora.size() - 1) + c);
+            else mora.add(String.valueOf(c));
+        }
+        if (mora.isEmpty()) return;
+        if (notes.isEmpty()) {
+            List<Sdp.NoteData> gen = new ArrayList<Sdp.NoteData>();
+            for (int i = 0; i < mora.size(); i++) {
+                Sdp.NoteData nd = new Sdp.NoteData();
+                nd.beat = i; nd.len = 1; nd.midi = 60;
+                nd.lyric = mora.get(i);
+                gen.add(nd);
+            }
+            insertGeneratedNotes(gen,
+                L("変換した歌詞をノートにしました",
+                    "Converted lyrics placed as notes"));
+            return;
+        }
+        pushHistory();
+        List<Note> sorted = new ArrayList<Note>(notes);
+        Collections.sort(sorted, new Comparator<Note>() {
+            public int compare(Note a, Note b) {
+                return Double.compare(a.beat, b.beat);
+            }
+        });
+        int start = selected != null ? sorted.indexOf(selected) : 0;
+        if (start < 0) start = 0;
+        for (int i = 0; i < mora.size() && start + i < sorted.size(); i++)
+            sorted.get(start + i).lyric = mora.get(i);
+        dirty = true;
+        scheduleAutosave(); syncFields();
+        if (roll != null) roll.invalidate();
+        setStatus(L("歌詞を割り当てました", "Lyrics assigned"));
+    }
+    void suggestBreaths() {
+        if (!requireNotes()) return;
+        List<Sdp.NoteData> data = toDataList(notes);
+        List<Double> pos = Beta2.breathProposals(data, beatsPerBar);
+        if (pos.isEmpty()) {
+            setStatus(L("ブレス候補が見つかりませんでした",
+                "No breath spots found"));
+            return;
+        }
+        List<Sdp.NoteData> result = Beta2.insertBreaths(data, pos);
+        int added = result.size() - data.size();
+        replaceTargetNotes(new ArrayList<Note>(notes), result,
+            L("ブレスを" + added + "か所に入れました",
+                "Inserted " + added + " breaths"));
+    }
+    void showEndingDialog() {
+        if (!requireNotes()) return;
+        final String[] names = {
+            L("やわらかく消える", "Soft fade"),
+            L("はっきり切る", "Clean cut"),
+            L("余韻長め（ビブラート付き）", "Long tail + vibrato"),
+            L("しゃくり下げて終わる", "Fall at the end")};
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("語尾処理プリセット（対象ノート）",
+                "Ending Preset (target notes)"))
+            .setItems(names, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dlg, int which) {
+                    List<Note> targets = targetNotes();
+                    List<Sdp.NoteData> data = toDataList(targets);
+                    Beta2.applyEndingPreset(data, which);
+                    replaceTargetNotes(targets, data,
+                        L("語尾処理を適用しました", "Ending preset applied"));
+                }
+            })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    // ---------- 伴奏・ミキサー・マスタリング ----------
+    double[][] applyAccompAndMaster(double[][] stereo) {
+        double[] left = stereo[0], right = stereo[1];
+        if (mixer.accompOn && accompL != null) {
+            int len = Mixer.mixLength(left.length, accompL.length,
+                FaveEngine.SR, mixer.accompOffsetSec);
+            if (len > left.length) {
+                left = Arrays.copyOf(left, len);
+                right = Arrays.copyOf(right, len);
+            }
+            Mixer.mixAccompStereo(left, right, accompL, accompR,
+                FaveEngine.SR, mixer.accompVol, mixer.accompOffsetSec);
+        }
+        Mixer.master(left, right, FaveEngine.SR, mixer);
+        return new double[][]{left, right};
+    }
+    File accompFile() { return new File(getFilesDir(), "accomp.bin"); }
+    void saveAccompFile(byte[] bytes, String name) {
+        try {
+            FileOutputStream fos = new FileOutputStream(accompFile());
+            fos.write(bytes);
+            fos.close();
+            getSharedPreferences("syndroid", MODE_PRIVATE).edit()
+                .putString("accompName", name).apply();
+        } catch (Exception ignored) {}
+    }
+    boolean loadAccompFile() {
+        try {
+            File f = accompFile();
+            if (!f.exists()) return false;
+            FileInputStream in = new FileInputStream(f);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[65536]; int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            double[][] decoded = decodeAudioBytes(bos.toByteArray(),
+                accompName);
+            accompL = decoded[0]; accompR = decoded[1];
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+    /** WAV/MP3等をステレオ44100Hzへデコード */
+    double[][] decodeAudioBytes(byte[] bytes, String name) throws IOException {
+        if (bytes.length >= 4 && bytes[0] == 'R' && bytes[1] == 'I'
+                && bytes[2] == 'F' && bytes[3] == 'F')
+            return Voicebank.decodeWavStereo(bytes);
+        // MP3等: MediaExtractor + MediaCodec
+        File tmp = new File(getCacheDir(), "accomp_decode.tmp");
+        FileOutputStream fos = new FileOutputStream(tmp);
+        fos.write(bytes);
+        fos.close();
+        android.media.MediaExtractor ex = new android.media.MediaExtractor();
+        android.media.MediaCodec codec = null;
+        try {
+            ex.setDataSource(tmp.getAbsolutePath());
+            int trackIdx = -1;
+            android.media.MediaFormat format = null;
+            for (int i = 0; i < ex.getTrackCount(); i++) {
+                android.media.MediaFormat f = ex.getTrackFormat(i);
+                String mime = f.getString(android.media.MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("audio/")) {
+                    trackIdx = i; format = f; break;
+                }
+            }
+            if (trackIdx < 0 || format == null)
+                throw new IOException("audio track not found");
+            ex.selectTrack(trackIdx);
+            String mime = format.getString(
+                android.media.MediaFormat.KEY_MIME);
+            int sampleRate = format.getInteger(
+                android.media.MediaFormat.KEY_SAMPLE_RATE);
+            int channels = format.containsKey(
+                android.media.MediaFormat.KEY_CHANNEL_COUNT)
+                ? format.getInteger(
+                    android.media.MediaFormat.KEY_CHANNEL_COUNT) : 2;
+            codec = android.media.MediaCodec.createDecoderByType(mime);
+            codec.configure(format, null, null, 0);
+            codec.start();
+            List<Double> leftList = new ArrayList<Double>();
+            List<Double> rightList = new ArrayList<Double>();
+            android.media.MediaCodec.BufferInfo info =
+                new android.media.MediaCodec.BufferInfo();
+            boolean inputDone = false, outputDone = false;
+            long deadline = System.currentTimeMillis() + 120000;
+            while (!outputDone && System.currentTimeMillis() < deadline) {
+                if (!inputDone) {
+                    int inIdx = codec.dequeueInputBuffer(10000);
+                    if (inIdx >= 0) {
+                        java.nio.ByteBuffer inBuf =
+                            codec.getInputBuffer(inIdx);
+                        int size = ex.readSampleData(inBuf, 0);
+                        if (size < 0) {
+                            codec.queueInputBuffer(inIdx, 0, 0, 0,
+                                android.media.MediaCodec
+                                    .BUFFER_FLAG_END_OF_STREAM);
+                            inputDone = true;
+                        } else {
+                            codec.queueInputBuffer(inIdx, 0, size,
+                                ex.getSampleTime(), 0);
+                            ex.advance();
+                        }
+                    }
+                }
+                int outIdx = codec.dequeueOutputBuffer(info, 10000);
+                if (outIdx >= 0) {
+                    java.nio.ByteBuffer outBuf =
+                        codec.getOutputBuffer(outIdx);
+                    outBuf.position(info.offset);
+                    outBuf.limit(info.offset + info.size);
+                    java.nio.ShortBuffer shorts =
+                        outBuf.order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                            .asShortBuffer();
+                    int frames = shorts.remaining()
+                        / Math.max(1, channels);
+                    for (int i = 0; i < frames; i++) {
+                        double l = shorts.get() / 32768.0;
+                        double r = channels > 1
+                            ? shorts.get() / 32768.0 : l;
+                        for (int ch = 2; ch < channels; ch++) shorts.get();
+                        leftList.add(l);
+                        rightList.add(r);
+                    }
+                    codec.releaseOutputBuffer(outIdx, false);
+                    if ((info.flags & android.media.MediaCodec
+                            .BUFFER_FLAG_END_OF_STREAM) != 0)
+                        outputDone = true;
+                } else if (outIdx == android.media.MediaCodec
+                        .INFO_OUTPUT_FORMAT_CHANGED) {
+                    android.media.MediaFormat of = codec.getOutputFormat();
+                    if (of.containsKey(
+                            android.media.MediaFormat.KEY_SAMPLE_RATE))
+                        sampleRate = of.getInteger(
+                            android.media.MediaFormat.KEY_SAMPLE_RATE);
+                    if (of.containsKey(
+                            android.media.MediaFormat.KEY_CHANNEL_COUNT))
+                        channels = of.getInteger(
+                            android.media.MediaFormat.KEY_CHANNEL_COUNT);
+                }
+            }
+            if (leftList.isEmpty())
+                throw new IOException("decode produced no audio");
+            double[] left = new double[leftList.size()];
+            double[] right = new double[rightList.size()];
+            for (int i = 0; i < left.length; i++) {
+                left[i] = leftList.get(i);
+                right[i] = rightList.get(i);
+            }
+            return new double[][]{
+                FaveEngine.resampleCubic(left, sampleRate, FaveEngine.SR),
+                FaveEngine.resampleCubic(right, sampleRate, FaveEngine.SR)};
+        } finally {
+            if (codec != null) {
+                try { codec.stop(); } catch (Exception ignored) {}
+                codec.release();
+            }
+            ex.release();
+            tmp.delete();
+        }
+    }
+    void showAccompDialog() {
+        if (accompL == null && !accompName.isEmpty()) loadAccompFile();
+        LinearLayout form = dialogForm();
+        form.addView(label(accompL != null
+            ? L("伴奏: ", "Accompaniment: ") + accompName
+                + " (" + String.format(Locale.ROOT, "%.1f",
+                    accompL.length / (double) FaveEngine.SR)
+                + L("秒)", "s)")
+            : L("伴奏が読み込まれていません（WAV/MP3対応）。\n"
+                + "読み込むと再生・書き出しにミックスされます。",
+                "No accompaniment loaded (WAV/MP3).\n"
+                + "It will be mixed into playback and export.")));
+        final CheckBox onBox = new CheckBox(this);
+        onBox.setText(L("伴奏をミックスする", "Mix accompaniment"));
+        onBox.setChecked(mixer.accompOn);
+        form.addView(onBox);
+        final SeekBar vol = seekRow(form, L("伴奏音量", "Accomp volume"),
+            0, 150, (int) Math.round(mixer.accompVol * 100), "%");
+        final SeekBar offset = seekRow(form,
+            L("開始位置ずれ（ms、正で遅らせる）", "Offset (ms)"),
+            -2000, 2000, (int) Math.round(mixer.accompOffsetSec * 1000),
+            "ms");
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("伴奏トラック", "Accompaniment"))
+            .setView(form)
+            .setPositiveButton(Strings.ok, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dlg, int w) {
+                    mixer.accompOn = onBox.isChecked();
+                    mixer.accompVol = seekValue(vol) / 100.0;
+                    mixer.accompOffsetSec = seekValue(offset) / 1000.0;
+                    mixer.sanitize();
+                    saveGodSettings();
+                }
+            })
+            .setNeutralButton(L("ファイルを選ぶ", "Choose file"),
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dlg, int w) {
+                        pick(REQ_ACCOMP);
+                    }
+                })
+            .setNegativeButton(L("伴奏を消す", "Remove"),
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dlg, int w) {
+                        accompL = null; accompR = null; accompName = "";
+                        accompFile().delete();
+                        saveGodSettings();
+                        setStatus(L("伴奏を消しました",
+                            "Accompaniment removed"));
+                    }
+                }).create();
+        showAnimated(d);
+    }
+    void showMixerDialog() {
+        LinearLayout form = dialogForm();
+        final SeekBar vocal = seekRow(form, L("ボーカル", "Vocal"),
+            0, 150, (int) Math.round(mixer.vocalVol * 100), "%");
+        final SeekBar accomp = seekRow(form, L("伴奏", "Accompaniment"),
+            0, 150, (int) Math.round(mixer.accompVol * 100), "%");
+        final SeekBar guide = seekRow(form, L("ガイド録音", "Guide"),
+            0, 150, (int) Math.round(mixer.guideVol * 100), "%");
+        final SeekBar metro = seekRow(form, L("メトロノーム", "Metronome"),
+            0, 150, (int) Math.round(mixer.metroVol * 100), "%");
+        final SeekBar harm = seekRow(form, L("ハーモニー", "Harmony"),
+            0, 100, (int) Math.round(harmonyVol * 100), "%");
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("簡易ミキサー", "Mixer"))
+            .setView(form)
+            .setPositiveButton(Strings.ok, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dlg, int w) {
+                    mixer.vocalVol = seekValue(vocal) / 100.0;
+                    mixer.accompVol = seekValue(accomp) / 100.0;
+                    mixer.guideVol = seekValue(guide) / 100.0;
+                    mixer.metroVol = seekValue(metro) / 100.0;
+                    harmonyVol = seekValue(harm) / 100.0;
+                    mixer.sanitize();
+                    saveGodSettings();
+                    setStatus(L("ミキサーを更新しました", "Mixer updated"));
+                }
+            })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    void showMasteringDialog() {
+        LinearLayout form = dialogForm();
+        form.addView(label(L(
+            "再生・書き出しの最後に適用されます。",
+            "Applied at the end of playback/export.")));
+        final SeekBar comp = seekRow(form,
+            L("コンプレッサー", "Compressor"),
+            0, 100, (int) Math.round(mixer.compressor * 100), "%");
+        final SeekBar deess = seekRow(form,
+            L("ディエッサー（サ行の刺さり軽減）", "De-esser"),
+            0, 100, (int) Math.round(mixer.deesser * 100), "%");
+        final CheckBox limiter = new CheckBox(this);
+        limiter.setText(L("リミッター（音割れ防止）", "Limiter"));
+        limiter.setChecked(mixer.limiterOn);
+        form.addView(limiter);
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("マスタリング", "Mastering"))
+            .setView(form)
+            .setPositiveButton(Strings.ok, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dlg, int w) {
+                    mixer.compressor = seekValue(comp) / 100.0;
+                    mixer.deesser = seekValue(deess) / 100.0;
+                    mixer.limiterOn = limiter.isChecked();
+                    mixer.sanitize();
+                    saveGodSettings();
+                    setStatus(L("マスタリングを更新しました",
+                        "Mastering updated"));
+                }
+            })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    void showStemDialog() {
+        String[] items = {
+            L("ボーカルのみ書き出し", "Export vocal stem"),
+            L("伴奏のみ書き出し", "Export accompaniment stem"),
+            L("ミックス書き出し（通常のWAV）", "Export mix (normal WAV)"),
+        };
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("ステム書き出し", "Export Stems"))
+            .setItems(items, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dlg, int which) {
+                    if (which == 0)
+                        createDoc(REQ_STEM_VOCAL,
+                            projectName + "_vocal.wav", "audio/wav");
+                    else if (which == 1)
+                        createDoc(REQ_STEM_ACCOMP,
+                            projectName + "_accomp.wav", "audio/wav");
+                    else
+                        createDoc(REQ_WAV, projectName + "_mix.wav",
+                            "audio/wav");
+                }
+            })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    class SpectrumView extends View {
+        double[] samples;
+        SpectrumView() { super(NoteEditActivity.this); }
+        @Override protected void onDraw(Canvas cv) {
+            super.onDraw(cv);
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(darkTheme() ? 0xFF222222 : 0xFFFBF7EE);
+            cv.drawRect(0, 0, getWidth(), getHeight(), paint);
+            if (samples == null || samples.length == 0) {
+                paint.setColor(themeTextColor());
+                paint.setTextSize(dp(14));
+                cv.drawText(L("再生すると表示されます",
+                    "Play to see the spectrum"), dp(16), dp(32), paint);
+                return;
+            }
+            int pos = playing ? playSamplePos
+                : (int) (playheadBeat * 60.0 / bpm() * FaveEngine.SR);
+            double[] spec = Beta2.spectrum(samples, pos, 48);
+            float bw = getWidth() / 48f;
+            paint.setColor(themeAccentColor());
+            for (int i = 0; i < spec.length; i++) {
+                float h = (float) (spec[i] * (getHeight() * 0.55));
+                cv.drawRect(i * bw + 1, getHeight() * 0.6f - h,
+                    (i + 1) * bw - 1, getHeight() * 0.6f, paint);
+            }
+            // 波形（下段）
+            double[] peaks = Beta2.waveformPeaks(samples, 96);
+            paint.setColor(0xFF888888);
+            float midY = getHeight() * 0.82f;
+            float pw = getWidth() / 96f;
+            for (int i = 0; i < peaks.length; i++) {
+                float h = (float) (peaks[i] * getHeight() * 0.16);
+                cv.drawRect(i * pw, midY - h, (i + 1) * pw - 1,
+                    midY + h, paint);
+            }
+            // 再生位置
+            if (samples.length > 0) {
+                float x = getWidth() * Math.min(1f,
+                    (float) pos / samples.length);
+                paint.setColor(0xFFD64545);
+                cv.drawRect(x, getHeight() * 0.62f, x + dp(2),
+                    getHeight(), paint);
+            }
+        }
+    }
+    void showSpectrumDialog() {
+        final SpectrumView view = new SpectrumView();
+        view.samples = lastRenderMono;
+        view.setLayoutParams(new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(240)));
+        final android.os.Handler h = new android.os.Handler(
+            android.os.Looper.getMainLooper());
+        final Runnable[] ticker = new Runnable[1];
+        ticker[0] = new Runnable() {
+            public void run() {
+                view.samples = lastRenderMono;
+                view.invalidate();
+                h.postDelayed(ticker[0], 100);
+            }
+        };
+        h.post(ticker[0]);
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("スペクトラム/波形", "Spectrum / Waveform"))
+            .setView(view)
+            .setPositiveButton(L("閉じる", "Close"), null).create();
+        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface dlg) {
+                h.removeCallbacks(ticker[0]);
+            }
+        });
+        showAnimated(d);
+    }
+    // ---------- シンガーライブラリ・エンジン比較 ----------
+    void playSamples(final double[] samples) {
+        new Thread(new Runnable() { public void run() {
+            int minBuf = AudioTrack.getMinBufferSize(FaveEngine.SR,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT);
+            AudioTrack tr = new AudioTrack(AudioManager.STREAM_MUSIC,
+                FaveEngine.SR, AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                Math.max(minBuf, samples.length * 2),
+                AudioTrack.MODE_STATIC);
+            if (tr.getState() != AudioTrack.STATE_INITIALIZED) {
+                tr.release();
+                return;
+            }
+            short[] buf = new short[samples.length];
+            for (int i = 0; i < samples.length; i++)
+                buf[i] = (short) Math.round(Math.max(-1,
+                    Math.min(1, samples[i])) * 32767);
+            tr.write(buf, 0, buf.length);
+            tr.play();
+            try {
+                Thread.sleep(samples.length * 1000L / FaveEngine.SR + 200);
+            } catch (InterruptedException ignored) {}
+            try { tr.stop(); } catch (Exception ignored) {}
+            tr.release();
+        } }).start();
+    }
+    Set<String> singerFavorites() {
+        String s = getSharedPreferences("syndroid", MODE_PRIVATE)
+            .getString("singerFavorites", "");
+        Set<String> out = new HashSet<String>();
+        if (s != null && !s.isEmpty())
+            for (String id : s.split(",")) out.add(id);
+        return out;
+    }
+    void saveSingerFavorites(Set<String> favs) {
+        StringBuilder sb = new StringBuilder();
+        for (String id : favs) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(id);
+        }
+        getSharedPreferences("syndroid", MODE_PRIVATE).edit()
+            .putString("singerFavorites", sb.toString()).apply();
+    }
+    void recordSingerUse(String id) {
+        SharedPreferences p = getSharedPreferences("syndroid", MODE_PRIVATE);
+        String hist = p.getString("singerHistory", "");
+        List<String> list = new ArrayList<String>();
+        list.add(id);
+        if (hist != null)
+            for (String h : hist.split(","))
+                if (!h.isEmpty() && !h.equals(id) && list.size() < 10)
+                    list.add(h);
+        StringBuilder sb = new StringBuilder();
+        for (String h : list) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(h);
+        }
+        p.edit().putString("singerHistory", sb.toString()).apply();
+    }
+    void showSingerLibraryDialog() {
+        final LinearLayout form = dialogForm();
+        final EditText search = new EditText(this);
+        styleInput(search);
+        search.setHint(L("音源名で検索", "Search singers"));
+        form.addView(search);
+        final LinearLayout listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        form.addView(listBox);
+        final AlertDialog[] holder = new AlertDialog[1];
+        final Runnable[] refresh = new Runnable[1];
+        refresh[0] = new Runnable() {
+            public void run() {
+                listBox.removeAllViews();
+                Set<String> favs = singerFavorites();
+                String hist = getSharedPreferences("syndroid",
+                    MODE_PRIVATE).getString("singerHistory", "");
+                List<String> history = hist == null || hist.isEmpty()
+                    ? new ArrayList<String>()
+                    : Arrays.asList(hist.split(","));
+                List<Singers.Singer> singers = Singers.list(
+                    NoteEditActivity.this);
+                // お気に入り→使用履歴→名前順
+                Collections.sort(singers, new Comparator<Singers.Singer>() {
+                    public int compare(Singers.Singer a, Singers.Singer b) {
+                        int fa = favs.contains(a.id) ? 0 : 1;
+                        int fb = favs.contains(b.id) ? 0 : 1;
+                        if (fa != fb) return fa - fb;
+                        int ha = history.indexOf(a.id);
+                        int hb = history.indexOf(b.id);
+                        if (ha < 0) ha = 99;
+                        if (hb < 0) hb = 99;
+                        if (ha != hb) return ha - hb;
+                        return a.label(Strings.en)
+                            .compareTo(b.label(Strings.en));
+                    }
+                });
+                String query = search.getText().toString();
+                Map<String, String> flagMap = Beta2.parseFlagMap(
+                    getSharedPreferences("syndroid", MODE_PRIVATE)
+                        .getString("singerFlags", ""));
+                for (final Singers.Singer singer : singers) {
+                    String name = singer.builtin
+                        ? Strings.builtinSinger : singer.name;
+                    if (!Beta2.singerMatches(name, query)) continue;
+                    LinearLayout rowL = new LinearLayout(
+                        NoteEditActivity.this);
+                    rowL.setOrientation(LinearLayout.VERTICAL);
+                    rowL.setPadding(dp(6), dp(6), dp(6), dp(6));
+                    String info = (favs.contains(singer.id) ? "★ " : "")
+                        + singer.label(Strings.en)
+                        + (singer.sizeBytes > 0
+                            ? " / " + Beta2.formatBytes(singer.sizeBytes)
+                            : "")
+                        + (singer.id.equals(singerId)
+                            ? L("（使用中）", " (current)") : "");
+                    TextView tv = label(info);
+                    tv.setTypeface(Typeface.DEFAULT_BOLD);
+                    rowL.addView(tv);
+                    String rec = flagMap.get(singer.id);
+                    if (rec != null && !rec.isEmpty())
+                        rowL.addView(label(L("推奨フラグ: ",
+                            "Recommended flags: ") + rec));
+                    LinearLayout btns = new LinearLayout(
+                        NoteEditActivity.this);
+                    btns.setOrientation(LinearLayout.HORIZONTAL);
+                    btns.addView(btn(L("使う", "Use"),
+                        new View.OnClickListener() {
+                            public void onClick(View v) {
+                                recordSingerUse(singer.id);
+                                String recFlags = Beta2.parseFlagMap(
+                                    getSharedPreferences("syndroid",
+                                        MODE_PRIVATE)
+                                        .getString("singerFlags", ""))
+                                    .get(singer.id);
+                                loadSinger(singer.id, null);
+                                if (recFlags != null
+                                        && !recFlags.isEmpty()
+                                        && selected != null) {
+                                    pushHistory();
+                                    selected.flags = recFlags;
+                                    syncFields();
+                                }
+                                if (holder[0] != null) holder[0].dismiss();
+                            }
+                        }));
+                    btns.addView(btn(favs.contains(singer.id)
+                            ? L("★外す", "Unfavorite")
+                            : L("☆お気に入り", "Favorite"),
+                        new View.OnClickListener() {
+                            public void onClick(View v) {
+                                Set<String> f = singerFavorites();
+                                if (f.contains(singer.id)) f.remove(singer.id);
+                                else f.add(singer.id);
+                                saveSingerFavorites(f);
+                                refresh[0].run();
+                            }
+                        }));
+                    btns.addView(btn(L("推奨フラグ", "Flags"),
+                        new View.OnClickListener() {
+                            public void onClick(View v) {
+                                showSingerFlagsDialog(singer, refresh[0]);
+                            }
+                        }));
+                    if (!singer.builtin)
+                        btns.addView(btn(L("削除", "Delete"),
+                            new View.OnClickListener() {
+                                public void onClick(View v) {
+                                    Singers.delete(
+                                        NoteEditActivity.this, singer.id);
+                                    if (singer.id.equals(singerId))
+                                        loadSinger(Singers.BUILTIN_ID, null);
+                                    refresh[0].run();
+                                }
+                            }));
+                    HorizontalScrollView hs = new HorizontalScrollView(
+                        NoteEditActivity.this);
+                    hs.setHorizontalScrollBarEnabled(false);
+                    hs.addView(btns);
+                    rowL.addView(hs);
+                    listBox.addView(rowL);
+                }
+                if (listBox.getChildCount() == 0)
+                    listBox.addView(label(L("見つかりませんでした",
+                        "No singers found")));
+            }
+        };
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b,
+                    int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+                refresh[0].run();
+            }
+            public void afterTextChanged(android.text.Editable s) {}
+        });
+        refresh[0].run();
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(form);
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("シンガーライブラリ", "Singer Library"))
+            .setView(scroll)
+            .setPositiveButton(L("閉じる", "Close"), null).create();
+        holder[0] = d;
+        showAnimated(d);
+    }
+    void showSingerFlagsDialog(final Singers.Singer singer,
+            final Runnable refresh) {
+        Map<String, String> flagMap = Beta2.parseFlagMap(
+            getSharedPreferences("syndroid", MODE_PRIVATE)
+                .getString("singerFlags", ""));
+        LinearLayout form = dialogForm();
+        form.addView(label(L(
+            "この音源を選んだとき、選択中ノートへ入れる推奨フラグです。",
+            "Flags applied to the selected note when choosing this singer.")));
+        final EditText input = new EditText(this);
+        styleInput(input);
+        input.setHint("g-10 B30");
+        String cur = flagMap.get(singer.id);
+        input.setText(cur != null ? cur : "");
+        form.addView(input);
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("推奨フラグ: ", "Recommended flags: ")
+                + (singer.builtin ? Strings.builtinSinger : singer.name))
+            .setView(form)
+            .setPositiveButton(Strings.ok, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dlg, int w) {
+                    Map<String, String> map = Beta2.parseFlagMap(
+                        getSharedPreferences("syndroid", MODE_PRIVATE)
+                            .getString("singerFlags", ""));
+                    String v = input.getText().toString().trim()
+                        .replace(";", " ").replace("=", " ");
+                    if (v.isEmpty()) map.remove(singer.id);
+                    else map.put(singer.id, v);
+                    getSharedPreferences("syndroid", MODE_PRIVATE).edit()
+                        .putString("singerFlags",
+                            Beta2.formatFlagMap(map)).apply();
+                    if (refresh != null) refresh.run();
+                }
+            })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    void showEngineCompareDialog() {
+        if (!requireNotes()) return;
+        LinearLayout form = dialogForm();
+        form.addView(label(L(
+            "同じフレーズ（先頭8拍）をLiSynとTSURUで聴き比べます。",
+            "Compare LiSyn and TSURU on the first 8 beats.")));
+        final TextView result = label("");
+        form.addView(result);
+        form.addView(btn(L("LiSynで聞く", "Play with LiSyn"),
+            new View.OnClickListener() {
+                public void onClick(View v) {
+                    compareEngine(false, result);
+                }
+            }));
+        form.addView(btn(L("TSURUで聞く", "Play with TSURU"),
+            new View.OnClickListener() {
+                public void onClick(View v) {
+                    compareEngine(true, result);
+                }
+            }));
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("エンジン聴き比べ", "Compare Engines"))
+            .setView(form)
+            .setPositiveButton(L("閉じる", "Close"), null).create();
+        showAnimated(d);
+    }
+    void compareEngine(final boolean tsuru, final TextView result) {
+        result.setText(L("レンダリング中…", "Rendering…"));
+        new Thread(new Runnable() { public void run() {
+            Sde saved = currentEngine;
+            boolean savedHarmony = harmonyOn;
+            try {
+                harmonyOn = false;
+                currentEngine = tsuru ? Sde.builtinTsuru() : Sde.builtin();
+                // 先頭8拍だけ
+                List<Note> savedNotes = new ArrayList<Note>(notes);
+                List<Note> head = new ArrayList<Note>();
+                for (Note n : savedNotes)
+                    if (n.beat < 8) head.add(n);
+                notes.clear();
+                notes.addAll(head);
+                double[] mono;
+                try {
+                    mono = renderSongInternal(null, bpm());
+                } finally {
+                    notes.clear();
+                    notes.addAll(savedNotes);
+                }
+                final double rms = Mixer.rms(mono);
+                runOnUiThread(new Runnable() { public void run() {
+                    result.setText((tsuru ? "TSURU" : "LiSyn")
+                        + " RMS " + String.format(Locale.ROOT, "%.3f", rms));
+                } });
+                playSamples(mono);
+            } catch (final Exception e) {
+                runOnUiThread(new Runnable() { public void run() {
+                    result.setText(L("失敗: ", "Failed: ") + errMsg(e));
+                } });
+            } finally {
+                currentEngine = saved;
+                harmonyOn = savedHarmony;
+            }
+        } }).start();
+    }
+    // ---------- プロジェクト一覧・情報 ----------
+    class MiniRollView extends View {
+        List<Sdp.NoteData> data;
+        MiniRollView() { super(NoteEditActivity.this); }
+        @Override protected void onDraw(Canvas cv) {
+            super.onDraw(cv);
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(darkTheme() ? 0xFF333333 : 0xFFF3E9D8);
+            cv.drawRect(0, 0, getWidth(), getHeight(), paint);
+            if (data == null || data.isEmpty()) return;
+            double maxBeat = 1;
+            int minMidi = 127, maxMidi = 0;
+            for (Sdp.NoteData n : data) {
+                maxBeat = Math.max(maxBeat, n.beat + n.len);
+                minMidi = Math.min(minMidi, n.midi);
+                maxMidi = Math.max(maxMidi, n.midi);
+            }
+            if (maxMidi - minMidi < 12) {
+                int mid = (minMidi + maxMidi) / 2;
+                minMidi = mid - 6; maxMidi = mid + 6;
+            }
+            paint.setColor(themeAccentColor());
+            for (Sdp.NoteData n : data) {
+                float x = (float) (n.beat / maxBeat * getWidth());
+                float w = Math.max(2f,
+                    (float) (n.len / maxBeat * getWidth()));
+                float y = getHeight() - (float) ((n.midi - minMidi + 1)
+                    / (double) (maxMidi - minMidi + 2) * getHeight());
+                cv.drawRect(x, y - dp(3), x + w, y, paint);
+            }
+        }
+    }
+    void showProjectListDialog() {
+        LinearLayout form = dialogForm();
+        // 自動保存・バックアップ・テンプレート・複製プロジェクト
+        List<File> files = new ArrayList<File>();
+        List<String> kinds = new ArrayList<String>();
+        File autosave = AppUi.autosaveFile(this);
+        if (autosave.exists()) {
+            files.add(autosave);
+            kinds.add(L("自動保存", "Autosave"));
+        }
+        File[] dirs = {backupDir(), templateDir(),
+            new File(getFilesDir(), "projects")};
+        String[] dirNames = {L("バックアップ", "Backup"),
+            L("テンプレート", "Template"), L("保存済み", "Saved")};
+        for (int di = 0; di < dirs.length; di++) {
+            File[] fs = dirs[di].listFiles();
+            if (fs == null) continue;
+            Arrays.sort(fs, new Comparator<File>() {
+                public int compare(File a, File b) {
+                    return Long.compare(b.lastModified(), a.lastModified());
+                }
+            });
+            for (File f : fs) {
+                if (!f.getName().toLowerCase(Locale.ROOT).endsWith(".sdp"))
+                    continue;
+                files.add(f);
+                kinds.add(dirNames[di]);
+            }
+        }
+        // 最近のプロジェクト（URI）
+        List<RecentProjects.Entry> recent = AppUi.loadRecent(this);
+        if (files.isEmpty() && recent.isEmpty()) {
+            form.addView(label(L(
+                "プロジェクトがまだありません。保存するとここに出ます。",
+                "No projects yet. Saved projects appear here.")));
+        }
+        java.text.SimpleDateFormat fmt =
+            new java.text.SimpleDateFormat("MM/dd HH:mm", Locale.ROOT);
+        final AlertDialog[] holder = new AlertDialog[1];
+        for (int i = 0; i < files.size(); i++) {
+            final File f = files.get(i);
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setPadding(dp(6), dp(6), dp(6), dp(6));
+            MiniRollView mini = new MiniRollView();
+            mini.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
+            try {
+                FileInputStream in = new FileInputStream(f);
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[65536]; int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                in.close();
+                mini.data = Sdp.parse(bos.toByteArray()).notes;
+            } catch (Exception ignored) {}
+            item.addView(mini);
+            item.addView(label(kinds.get(i) + ": " + f.getName() + "\n"
+                + fmt.format(new java.util.Date(f.lastModified()))
+                + " / " + Beta2.formatBytes(f.length())));
+            LinearLayout btns = new LinearLayout(this);
+            btns.setOrientation(LinearLayout.HORIZONTAL);
+            btns.addView(btn(L("開く", "Open"), new View.OnClickListener() {
+                public void onClick(View v) {
+                    if (holder[0] != null) holder[0].dismiss();
+                    loadSdpFile(f);
+                    dirty = true;
+                }
+            }));
+            btns.addView(btn(L("複製", "Duplicate"),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        try {
+                            File dir = new File(getFilesDir(), "projects");
+                            dir.mkdirs();
+                            String base = f.getName().replaceAll(
+                                "(?i)\\.sdp$", "");
+                            File dest = new File(dir,
+                                base + " copy-" + System.currentTimeMillis()
+                                    + ".sdp");
+                            FileInputStream in = new FileInputStream(f);
+                            FileOutputStream out = new FileOutputStream(dest);
+                            byte[] buf = new byte[65536]; int n;
+                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                            in.close(); out.close();
+                            setStatus(L("複製しました: ", "Duplicated: ")
+                                + dest.getName());
+                        } catch (Exception e) {
+                            setStatus(Strings.projectSaveFail(
+                                e.getMessage()));
+                        }
+                    }
+                }));
+            btns.addView(btn(L("削除", "Delete"),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        f.delete();
+                        if (holder[0] != null) holder[0].dismiss();
+                        showProjectListDialog();
+                    }
+                }));
+            item.addView(btns);
+            form.addView(item);
+        }
+        for (final RecentProjects.Entry e : recent) {
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setPadding(dp(6), dp(6), dp(6), dp(6));
+            item.addView(label(L("最近: ", "Recent: ") + e.name
+                + (e.singerName.isEmpty() ? "" : " / " + e.singerName)
+                + "\n" + fmt.format(new java.util.Date(e.updatedAt))));
+            item.addView(btn(L("開く", "Open"), new View.OnClickListener() {
+                public void onClick(View v) {
+                    if (holder[0] != null) holder[0].dismiss();
+                    try {
+                        byte[] bytes = readAll(Uri.parse(e.uri));
+                        Sdp.ProjectData proj = Ustx.looksLikeUstx(bytes)
+                            ? Ustx.parse(bytes, e.name)
+                            : Ust.looksLikeUst(bytes)
+                            ? Ust.parse(bytes, e.name)
+                            : Sdp.parse(bytes);
+                        applyProjectData(proj);
+                    } catch (Exception ex) {
+                        setStatus(Strings.projectOpenFail(errMsg(ex)));
+                    }
+                }
+            }));
+            form.addView(item);
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(form);
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("プロジェクト一覧", "Project List"))
+            .setView(scroll)
+            .setPositiveButton(L("閉じる", "Close"), null).create();
+        holder[0] = d;
+        showAnimated(d);
+    }
+    void showProjectInfoDialog() {
+        LinearLayout form = dialogForm();
+        final EditText nameIn = dialogInput(form,
+            L("プロジェクト名", "Project name"), projectName, false);
+        final EditText authorIn = dialogInput(form,
+            L("作者", "Author"), metaAuthor, false);
+        final EditText genreIn = dialogInput(form,
+            L("ジャンル", "Genre"), metaGenre, false);
+        final EditText commentIn = dialogInput(form,
+            L("コメント", "Comment"), metaComment, false);
+        commentIn.setSingleLine(false);
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("プロジェクト情報", "Project Info"))
+            .setView(form)
+            .setPositiveButton(Strings.ok, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dlg, int w) {
+                    String name = nameIn.getText().toString().trim();
+                    if (!name.isEmpty()) projectName = name;
+                    metaAuthor = authorIn.getText().toString().trim();
+                    metaGenre = genreIn.getText().toString().trim();
+                    metaComment = commentIn.getText().toString().trim();
+                    dirty = true;
+                    scheduleAutosave();
+                    refreshBankLabel();
+                    setStatus(L("プロジェクト情報を保存しました",
+                        "Project info saved"));
+                }
+            })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    void showAccentDialog() {
+        String[] names = new String[Beta2.ACCENT_COLORS.length + 1];
+        names[0] = L("テーマ標準", "Theme default")
+            + (accentIndex < 0 ? " ✓" : "");
+        String[] colorNames = Strings.en
+            ? Beta2.ACCENT_NAMES_EN : Beta2.ACCENT_NAMES_JA;
+        for (int i = 0; i < colorNames.length; i++)
+            names[i + 1] = colorNames[i] + (accentIndex == i ? " ✓" : "");
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("アクセントカラー", "Accent Color"))
+            .setItems(names, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dlg, int which) {
+                    accentIndex = which - 1;
+                    saveGodSettings();
+                    rebuildUiPreserving();
+                }
+            })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    void showLengthPresetDialog() {
+        if (selected == null && multiSelection.isEmpty()) {
+            setStatus(L("先にノートを選んでください",
+                "Select a note first"));
+            return;
+        }
+        String[] names = Strings.en
+            ? Beta2.LENGTH_NAMES_EN : Beta2.LENGTH_NAMES_JA;
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("ノート長プリセット", "Note Length Preset"))
+            .setItems(names, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dlg, int which) {
+                    double len = Beta2.LENGTH_PRESETS[which];
+                    pushHistory();
+                    for (Note n : targetNotes())
+                        n.len = clampLenFor(n, len);
+                    dirty = true;
+                    scheduleAutosave();
+                    if (roll != null) roll.invalidate();
+                    if (bendLane != null) bendLane.invalidate();
+                    setStatus(L("ノート長を変更しました",
+                        "Note length changed"));
+                }
+            })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    void showPracticeDialog() {
+        LinearLayout form = dialogForm();
+        form.addView(label(L(
+            "区間を繰り返しながら、再生速度を少しずつ上げます。"
+            + "ループ範囲と組み合わせると区間練習になります。",
+            "Repeats while gradually raising playback speed. "
+            + "Combine with loop range for section practice.")));
+        final SeekBar start = seekRow(form,
+            L("開始速度（%）", "Start speed (%)"),
+            30, 100, (int) Math.round(practiceStartSpeed * 100), "%");
+        final SeekBar target = seekRow(form,
+            L("目標速度（%）", "Target speed (%)"),
+            50, 150, (int) Math.round(practiceTargetSpeed * 100), "%");
+        final SeekBar repeats = seekRow(form, L("繰り返し回数", "Repeats"),
+            2, 20, practiceTotal, "");
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("練習モード", "Practice Mode"))
+            .setView(form)
+            .setPositiveButton(L("練習開始", "Start practice"),
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dlg, int w) {
+                        practiceStartSpeed = seekValue(start) / 100.0;
+                        practiceTargetSpeed = seekValue(target) / 100.0;
+                        practiceTotal = seekValue(repeats);
+                        practiceRepeat = 0;
+                        practiceOn = true;
+                        loop = true;
+                        updateLoopButton();
+                        setPlaySpeed(Beta2.practiceSpeed(
+                            practiceStartSpeed, practiceTargetSpeed,
+                            0, practiceTotal));
+                        setStatus(L("練習モード開始 1/", "Practice 1/")
+                            + practiceTotal);
+                        if (!playing) startPlay();
+                    }
+                })
+            .setNeutralButton(L("練習を止める", "Stop practice"),
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dlg, int w) {
+                        practiceOn = false;
+                        setStatus(L("練習モードを止めました",
+                            "Practice stopped"));
+                    }
+                })
+            .setNegativeButton(Strings.cancel, null).create();
+        showAnimated(d);
+    }
+    volatile boolean pitchTraining = false;
+    void showPitchTrainingDialog() {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{
+                android.Manifest.permission.RECORD_AUDIO}, 99);
+            setStatus(L("マイクの許可をしてから、もう一度押してください",
+                "Allow microphone access, then tap again"));
+            return;
+        }
+        final TextView view = new TextView(this);
+        view.setTextSize(20);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(dp(20), dp(20), dp(20), dp(20));
+        view.setText(L("歌ってみてください…", "Sing something…"));
+        final int targetMidi = selected != null ? selected.midi : -1;
+        pitchTraining = true;
+        new Thread(new Runnable() { public void run() {
+            int sr = FaveEngine.SR;
+            int minBuf = AudioRecord.getMinBufferSize(sr,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT);
+            AudioRecord rec = new AudioRecord(
+                MediaRecorder.AudioSource.MIC, sr,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                Math.max(minBuf, sr));
+            if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
+                rec.release();
+                pitchTraining = false;
+                runOnUiThread(new Runnable() { public void run() {
+                    view.setText(L("マイクを使えませんでした",
+                        "Microphone unavailable"));
+                } });
+                return;
+            }
+            rec.startRecording();
+            short[] buf = new short[4096];
+            while (pitchTraining) {
+                int n = rec.read(buf, 0, buf.length);
+                if (n <= 0) continue;
+                double[] samples = new double[n];
+                for (int i = 0; i < n; i++)
+                    samples[i] = buf[i] / 32768.0;
+                final double hz = Beta2.detectPitchHz(samples, sr);
+                runOnUiThread(new Runnable() { public void run() {
+                    if (hz < 0) {
+                        view.setText(L("歌ってみてください…",
+                            "Sing something…"));
+                        return;
+                    }
+                    double midi = Beta2.hzToMidi(hz);
+                    int nearest = (int) Math.round(midi);
+                    int cents = (int) Math.round((midi - nearest) * 100);
+                    String text = Voicebank.noteName(nearest)
+                        + "  " + String.format(Locale.ROOT, "%.1f", hz)
+                        + "Hz  " + (cents >= 0 ? "+" : "") + cents
+                        + "cent";
+                    if (targetMidi >= 0) {
+                        int diff = (int) Math.round(
+                            (midi - targetMidi) * 100);
+                        text += "\n" + L("目標 ", "Target ")
+                            + Voicebank.noteName(targetMidi)
+                            + " : " + (diff >= 0 ? "+" : "") + diff
+                            + "cent"
+                            + (Math.abs(diff) <= 30
+                                ? L("  ぴったり！", "  Spot on!") : "");
+                    }
+                    view.setText(text);
+                } });
+            }
+            try { rec.stop(); } catch (Exception ignored) {}
+            rec.release();
+        } }).start();
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("音程トレーニング", "Pitch Training"))
+            .setView(view)
+            .setPositiveButton(L("終わる", "Done"),
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dlg, int w) {
+                        pitchTraining = false;
+                    }
+                }).create();
+        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface dlg) {
+                pitchTraining = false;
+            }
+        });
+        showAnimated(d);
+    }
+    void showDetailedStats() {
+        Beta2.Stats2 st = Beta2.stats2(toDataList(notes), beatsPerBar);
+        long editMin = getSharedPreferences("syndroid", MODE_PRIVATE)
+            .getLong("totalEditMinutes", 0)
+            + (System.currentTimeMillis() - editStartMs) / 60000;
+        StringBuilder hist = new StringBuilder();
+        String[] pcNames = {"C", "C#", "D", "D#", "E", "F",
+            "F#", "G", "G#", "A", "A#", "B"};
+        int maxHist = 1;
+        for (int v : st.pitchClassHist) maxHist = Math.max(maxHist, v);
+        for (int i = 0; i < 12; i++) {
+            if (st.pitchClassHist[i] == 0) continue;
+            hist.append(pcNames[i]).append(": ");
+            int bars = (int) Math.round(
+                st.pitchClassHist[i] * 10.0 / maxHist);
+            for (int b = 0; b < bars; b++) hist.append("■");
+            hist.append(" ").append(st.pitchClassHist[i]).append("\n");
+        }
+        String body = L("ノート数: ", "Notes: ") + st.noteCount + "\n"
+            + L("フレーズ数: ", "Phrases: ") + st.phraseCount + "\n"
+            + L("音域: ", "Range: ")
+            + (st.noteCount > 0
+                ? Voicebank.noteName(st.minMidi) + " - "
+                    + Voicebank.noteName(st.maxMidi) : "-") + "\n"
+            + L("よく使う音: ", "Most used pitch: ")
+            + (st.noteCount > 0 ? Voicebank.noteName(st.modeMidi) : "-")
+            + "\n"
+            + L("よく使う歌詞: ", "Most used lyric: ") + st.topLyric + "\n"
+            + L("平均ノート長: ", "Avg length: ")
+            + String.format(Locale.ROOT, "%.2f", st.avgLen)
+            + L("拍", " beats") + "\n"
+            + L("小節あたりノート数: ", "Notes per bar: ")
+            + String.format(Locale.ROOT, "%.1f", st.densityPerBar) + "\n"
+            + L("ブレス数: ", "Breaths: ") + st.breathCount + "\n"
+            + L("制作時間（累計）: 約", "Total editing time: ~")
+            + editMin + L("分", " min") + "\n\n"
+            + L("音階ヒストグラム\n", "Pitch-class histogram\n") + hist;
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("統計（詳細）", "Detailed Stats"))
+            .setMessage(body)
+            .setPositiveButton(Strings.ok, null).create();
         showAnimated(d);
     }
 

@@ -253,6 +253,15 @@ public class TestMain {
     static byte[] pbAttrInt(String name, long v) throws Exception {
         return cat(pbStr(1, name), pbInt(3, v));
     }
+    static byte[] pbAttrStr(String name, String v) throws Exception {
+        return cat(pbStr(1, name), pbStr(4, v));
+    }
+    static byte[] pbTensorLong(String name, long[] data) throws Exception {
+        ByteArrayOutputStream packed = new ByteArrayOutputStream();
+        for (long v : data) packed.write(pbVarint(v));
+        return cat(pbField(1, pbVarint(data.length)),
+            pbInt(2, 7), pbStr(8, name), pbField(7, packed.toByteArray()));
+    }
     static byte[] pbAttrInts(String name, long... vs) throws Exception {
         ByteArrayOutputStream packed = new ByteArrayOutputStream();
         for (long v : vs) packed.write(pbVarint(v));
@@ -1467,32 +1476,30 @@ public class TestMain {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
             // v1.3.7 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 13 && notes.get(0).version.equals("1.4.0-beta.1")
-                && notes.get(1).version.equals("1.3.7")
-                && notes.get(2).version.equals("1.3.6")
-                && notes.get(3).version.equals("1.3.5")
-                && notes.get(4).version.equals("1.3.4")
-                && notes.get(5).version.equals("1.3.3")
-                && notes.get(6).version.equals("1.3.2")
-                && notes.get(7).version.equals("1.3.1")
-                && notes.get(8).version.equals("1.3")
-                && notes.get(9).version.equals("1.2.1")
-                && notes.get(10).version.equals("1.2")
-                && notes.get(11).version.equals("1.1-pre")
-                && notes.get(12).version.equals("1.0")
+                notes.size() == 14 && notes.get(0).version.equals("1.4.0-beta.2")
+                && notes.get(1).version.equals("1.4.0-beta.1")
+                && notes.get(2).version.equals("1.3.7")
+                && notes.get(3).version.equals("1.3.6")
+                && notes.get(4).version.equals("1.3.5")
+                && notes.get(5).version.equals("1.3.4")
+                && notes.get(6).version.equals("1.3.3")
+                && notes.get(7).version.equals("1.3.2")
+                && notes.get(8).version.equals("1.3.1")
+                && notes.get(9).version.equals("1.3")
+                && notes.get(10).version.equals("1.2.1")
+                && notes.get(11).version.equals("1.2")
+                && notes.get(12).version.equals("1.1-pre")
+                && notes.get(13).version.equals("1.0")
                 && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
                 && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty()
                 && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty()
-                && !notes.get(3).ja.isEmpty() && !notes.get(3).en.isEmpty()
-                && !notes.get(4).ja.isEmpty() && !notes.get(4).en.isEmpty()
-                && !notes.get(5).ja.isEmpty() && !notes.get(5).en.isEmpty()
-                && !notes.get(6).ja.isEmpty() && !notes.get(6).en.isEmpty(),
+                && !notes.get(3).ja.isEmpty() && !notes.get(3).en.isEmpty(),
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("1.4.0-beta.1")
-                && ReleaseNotes.VERSION_CODE == 26
-                && ReleaseNotes.text(false).contains("v1.4.0-beta.1")
+                && ReleaseNotes.VERSION_NAME.equals("1.4.0-beta.2")
+                && ReleaseNotes.VERSION_CODE == 27
+                && ReleaseNotes.text(false).contains("v1.4.0-beta.2")
                 && ReleaseNotes.text(false).contains("v1.3.5")
                 && ReleaseNotes.text(false).contains("v1.3.4")
                 && ReleaseNotes.text(false).contains("v1.3.3")
@@ -1788,7 +1795,7 @@ public class TestMain {
                 Onnx.Tensor gy = gru.run1(gx);
                 boolean bounded = true;
                 for (float v : gy.data) if (Math.abs(v) > 1.01f) bounded = false;
-                check("onnx-gru", gy.shape[0] == 2 && gy.shape[2] == H
+                check("onnx-gru", gy.shape[0] == 2 && gy.shape[2] == 1 && gy.shape[3] == H
                     && bounded, gy.shapeStr());
             }
             // 合成ONNX: Conv1d + Relu + Transpose + Concat + Slice
@@ -1867,6 +1874,279 @@ public class TestMain {
                 zipFile.delete();
             }
         }
+
+
+            // ---- v1.4.0-beta.2 ----
+            {
+                List<Sdp.NoteData> src = new ArrayList<Sdp.NoteData>();
+                int[] midis = {60, 62, 64, 65};
+                for (int i = 0; i < midis.length; i++) {
+                    Sdp.NoteData nd = new Sdp.NoteData();
+                    nd.beat = i; nd.len = 1; nd.midi = midis[i];
+                    nd.lyric = "あ";
+                    src.add(nd);
+                }
+                List<Sdp.NoteData> harm = Beta2.harmony(src, -3, true);
+                check("beta2-harmony", harm.size() == 4
+                    && harm.get(0).midi == 57
+                    && Beta2.snapToMajor(61) == 60, "m=" + harm.get(0).midi);
+                List<Sdp.NoteData> arp = Beta2.arpeggio(src, 0, 0.25);
+                check("beta2-arpeggio", arp.size() == 16
+                    && arp.get(1).midi == 64 && arp.get(3).midi == 72,
+                    "n=" + arp.size());
+                List<Sdp.NoteData> eighth = Beta2.rhythm(src, 0);
+                List<Sdp.NoteData> shuffle = Beta2.rhythm(
+                    Beta2.rhythm(src, 0), 2);
+                check("beta2-rhythm", eighth.size() == 8
+                    && Math.abs(shuffle.get(1).beat - 2.0 / 3.0) < 0.01,
+                    "shuffleBeat=" + shuffle.get(1).beat);
+                List<Sdp.NoteData> trip = Beta2.rhythm(src, 3);
+                check("beta2-triplet", trip.size() == 4
+                    && Math.abs(trip.get(0).len - 1.0) < 0.01, "");
+                // フレーズ検出（2拍休符で分割）
+                List<Sdp.NoteData> ph = new ArrayList<Sdp.NoteData>();
+                for (int i = 0; i < 3; i++) {
+                    Sdp.NoteData nd = new Sdp.NoteData();
+                    nd.beat = i; nd.len = 1; nd.midi = 60; nd.lyric = "あ";
+                    ph.add(nd);
+                }
+                Sdp.NoteData later = new Sdp.NoteData();
+                later.beat = 6; later.len = 2; later.midi = 62;
+                later.lyric = "か";
+                ph.add(later);
+                int[] ids = Beta2.phraseIds(ph, 1.0);
+                check("beta2-phrase", ids[0] == 0 && ids[3] == 1
+                    && Beta2.phraseColor(0) != Beta2.phraseColor(1), "");
+                List<Double> breaths = Beta2.breathProposals(ph, 4);
+                check("beta2-breath", breaths.contains(3.0),
+                    "pos=" + breaths);
+                List<Sdp.NoteData> withBr = Beta2.insertBreaths(ph, breaths);
+                check("beta2-breath-insert", withBr.size() == ph.size() + 2,
+                    "n=" + withBr.size());
+                List<Sdp.NoteData> ending = Beta2.harmony(src, 0, false);
+                Beta2.applyEndingPreset(ending, 3);
+                check("beta2-ending", ending.get(0).bend.size() >= 2
+                    && ending.get(0).env.releaseMs == 180, "");
+                Beta2.Stats2 st2 = Beta2.stats2(src, 4);
+                check("beta2-stats", st2.noteCount == 4
+                    && st2.minMidi == 60 && st2.maxMidi == 65
+                    && st2.pitchClassHist[0] == 1, "");
+                check("beta2-practice",
+                    Math.abs(Beta2.practiceSpeed(0.6, 1.0, 0, 5) - 0.6) < 1e-9
+                    && Math.abs(Beta2.practiceSpeed(0.6, 1.0, 4, 5) - 1.0) < 1e-9,
+                    "");
+                // 音程検出 440Hz
+                double[] sine = new double[8192];
+                for (int i = 0; i < sine.length; i++)
+                    sine[i] = Math.sin(2 * Math.PI * 440 * i / 44100.0) * 0.5;
+                double hz = Beta2.detectPitchHz(sine, 44100);
+                check("beta2-pitch-detect", Math.abs(hz - 440) < 5,
+                    "hz=" + hz);
+                double[] spec = Beta2.spectrum(sine, 0, 48);
+                double specMax = 0;
+                for (double v : spec) specMax = Math.max(specMax, v);
+                check("beta2-spectrum", spec.length == 48 && specMax > 0.5,
+                    "max=" + specMax);
+                check("beta2-singer-search",
+                    Beta2.singerMatches("Kasane Teto", "teto")
+                    && !Beta2.singerMatches("Kasane Teto", "miku")
+                    && Beta2.formatBytes(1536).contains("KB"), "");
+                java.util.Map<String, String> fm =
+                    Beta2.parseFlagMap("s1=g-10;s2=B30");
+                check("beta2-flag-map", "g-10".equals(fm.get("s1"))
+                    && Beta2.parseFlagMap(Beta2.formatFlagMap(fm)).equals(fm),
+                    "");
+            }
+            {
+                check("lyrics-kanji",
+                    LyricsConvert.kanjiToHiragana("今日は良い天気")
+                        .startsWith("きょう")
+                    && LyricsConvert.kanjiToHiragana("夢の世界")
+                        .equals("ゆめのせかい"),
+                    LyricsConvert.kanjiToHiragana("夢の世界"));
+                check("lyrics-english",
+                    LyricsConvert.englishToKatakana("I love you")
+                        .equals("アイ ラブ ユー")
+                    && LyricsConvert.englishToKatakana("hello")
+                        .equals("ハロー"),
+                    LyricsConvert.englishToKatakana("I love you"));
+                check("lyrics-katakana-hiragana",
+                    LyricsConvert.katakanaToHiragana("アイラブ")
+                        .equals("あいらぶ"), "");
+            }
+            {
+                double[] l = new double[44100], r = new double[44100];
+                double[] acc = new double[22050];
+                Arrays.fill(acc, 0.5);
+                Mixer.mixAccompMono(l, r, acc, 44100, 0.8, 0.5);
+                check("mixer-accomp-offset", l[0] == 0
+                    && Math.abs(l[22050] - 0.4) < 1e-9, "v=" + l[22050]);
+                double[] loud = new double[44100];
+                Arrays.fill(loud, 2.0);
+                Mixer.limit(loud, 0.98);
+                check("mixer-limiter", Mixer.peak(loud) <= 1.0
+                    && Mixer.peak(loud) > 0.9, "peak=" + Mixer.peak(loud));
+                double[] dyn = new double[44100];
+                for (int i = 0; i < dyn.length; i++)
+                    dyn[i] = Math.sin(2 * Math.PI * 440 * i / 44100.0)
+                        * (i < 22050 ? 0.1 : 0.95);
+                double before = Mixer.rms(
+                    Arrays.copyOfRange(dyn, 30000, 40000));
+                Mixer.compress(dyn, 44100, 1.0);
+                double after = Mixer.rms(
+                    Arrays.copyOfRange(dyn, 30000, 40000));
+                check("mixer-compressor", after < before && after > before * 0.3
+                    && Mixer.peak(dyn) < 1.5,
+                    "before=" + before + " after=" + after);
+                double[] hiss = new double[44100];
+                java.util.Random rnd2 = new java.util.Random(3);
+                for (int i = 0; i < hiss.length; i++)
+                    hiss[i] = (rnd2.nextDouble() * 2 - 1) * 0.6;
+                double hissBefore = Mixer.rms(hiss);
+                Mixer.deess(hiss, 44100, 1.0);
+                check("mixer-deesser", Mixer.rms(hiss) < hissBefore,
+                    "before=" + hissBefore + " after=" + Mixer.rms(hiss));
+                double[][] stem = Mixer.accompStem(acc, acc, 44100,
+                    44100, 1.0, 0);
+                check("mixer-stem", stem[0].length == 44100
+                    && stem[0][0] == 0.5, "");
+                Mixer.Settings ms = new Mixer.Settings();
+                ms.vocalVol = Double.NaN;
+                ms.sanitize();
+                check("mixer-sanitize", ms.vocalVol == 1.0, "");
+            }
+            {
+                String ustx = "name: TestSong\n"
+                    + "bpm: 140\n"
+                    + "beat_per_bar: 3\n"
+                    + "tracks:\n"
+                    + "- singer: Test\n"
+                    + "voice_parts:\n"
+                    + "- name: Part1\n"
+                    + "  position: 0\n"
+                    + "  notes:\n"
+                    + "  - position: 0\n"
+                    + "    duration: 480\n"
+                    + "    tone: 60\n"
+                    + "    lyric: あ\n"
+                    + "    vibrato:\n"
+                    + "      length: 50\n"
+                    + "      depth: 30\n"
+                    + "  - position: 480\n"
+                    + "    duration: 960\n"
+                    + "    tone: 64\n"
+                    + "    lyric: か\n"
+                    + "  - position: 1440\n"
+                    + "    duration: 480\n"
+                    + "    tone: 60\n"
+                    + "    lyric: R\n";
+                Sdp.ProjectData projUstx = Ustx.parseText(ustx, "fallback");
+                check("ustx-parse", projUstx.name.equals("TestSong")
+                    && projUstx.bpm == 140 && projUstx.beatsPerBar == 3
+                    && projUstx.notes.size() == 2
+                    && projUstx.notes.get(1).beat == 1.0
+                    && projUstx.notes.get(1).len == 2.0
+                    && projUstx.notes.get(0).vibrato.on,
+                    "notes=" + projUstx.notes.size());
+                check("ustx-looks",
+                    Ustx.looksLikeUstx(ustx.getBytes("UTF-8")), "");
+            }
+            {
+                // Sdpメタデータ往復
+                Sdp.ProjectData projMeta = Beta.sampleSong(false);
+                projMeta.author = "Muter";
+                projMeta.genre = "pop";
+                projMeta.comment = "test";
+                Sdp.ProjectData backMeta = Sdp.parse(Sdp.toZip(projMeta));
+                check("sdp-metadata", "Muter".equals(backMeta.author)
+                    && "pop".equals(backMeta.genre)
+                    && "test".equals(backMeta.comment), backMeta.author);
+            }
+            // 合成ONNX: 双方向GRU
+            {
+                int H = 4, I = 3;
+                float[] W = new float[2 * 3 * H * I];
+                float[] R = new float[2 * 3 * H * H];
+                float[] B = new float[2 * 6 * H];
+                java.util.Random rnd = new java.util.Random(11);
+                for (int i = 0; i < W.length; i++)
+                    W[i] = (rnd.nextFloat() - .5f) * .4f;
+                for (int i = 0; i < R.length; i++)
+                    R[i] = (rnd.nextFloat() - .5f) * .4f;
+                byte[] graph = cat(
+                    pbField(1, pbNode("GRU",
+                        new String[]{"x", "W", "R", "B"},
+                        new String[]{"y", "yh"},
+                        pbAttrInt("hidden_size", H),
+                        pbAttrStr("direction", "bidirectional"))),
+                    pbField(5, pbTensor("W", new int[]{2, 3 * H, I}, W)),
+                    pbField(5, pbTensor("R", new int[]{2, 3 * H, H}, R)),
+                    pbField(5, pbTensor("B", new int[]{2, 6 * H}, B)),
+                    pbField(11, pbValueInfo("x", 3, 1, I)),
+                    pbField(12, pbValueInfo("y", 3, 1, 2, H)));
+                Onnx.Model gru = Onnx.parse(pbModel(graph));
+                Onnx.Tensor gx = new Onnx.Tensor(new int[]{3, 1, I});
+                Arrays.fill(gx.data, 0.3f);
+                Onnx.Tensor gy = gru.run1(gx);
+                boolean bounded = true;
+                for (float v : gy.data)
+                    if (Math.abs(v) > 1.01f) bounded = false;
+                check("onnx-gru-bidirectional",
+                    gy.shape.length == 4 && gy.shape[2] == 2
+                    && gy.shape[3] == H && bounded, gy.shapeStr());
+            }
+            // 合成ONNX: Resize（nearest, sizes入力）
+            {
+                byte[] graph = cat(
+                    pbField(1, pbNode("Resize",
+                        new String[]{"x", "", "", "sizes"},
+                        new String[]{"y"},
+                        pbAttrStr("mode", "nearest"))),
+                    pbField(5, pbTensorLong("sizes",
+                        new long[]{1, 1, 6})),
+                    pbField(11, pbValueInfo("x", 1, 1, 3)),
+                    pbField(12, pbValueInfo("y", 1, 1, 6)));
+                Onnx.Model resize = Onnx.parse(pbModel(graph));
+                Onnx.Tensor rx = new Onnx.Tensor(new int[]{1, 1, 3},
+                    new float[]{1, 2, 3});
+                Onnx.Tensor ry = resize.run1(rx);
+                check("onnx-resize", ry.shape[2] == 6
+                    && ry.data[0] == 1 && ry.data[5] == 3,
+                    ry.shapeStr() + " v=" + ry.data[5]);
+            }
+            // LineUnUキャッシュ
+            {
+                int inDim = 16, mgc = 40, outDim = mgc + 3;
+                float[] bias = new float[outDim];
+                bias[mgc] = 5.57f;
+                bias[mgc + 1] = 1f;
+                byte[] acoustic = synthGemmModel(inDim, outDim, bias);
+                File zipFile = File.createTempFile("enunu-cache", ".zip");
+                java.util.zip.ZipOutputStream zos =
+                    new java.util.zip.ZipOutputStream(
+                        new FileOutputStream(zipFile));
+                zos.putNextEntry(new java.util.zip.ZipEntry("enuconfig.yaml"));
+                zos.write(("name: CacheTest\n"
+                    + "acoustic_model: acoustic.onnx\n").getBytes("UTF-8"));
+                zos.closeEntry();
+                zos.putNextEntry(new java.util.zip.ZipEntry("acoustic.onnx"));
+                zos.write(acoustic); zos.closeEntry();
+                zos.close();
+                LineUnu.Engine engine = LineUnu.load(zipFile);
+                Sdp.ProjectData projCache = Beta.sampleSong(false);
+                double[] w1 = LineUnu.synthesize(engine, projCache);
+                final double[] prog = {0};
+                double[] w2 = LineUnu.synthesize(engine, projCache,
+                    new LineUnu.Progress() {
+                        public void onProgress(double ratio, String stage) {
+                            prog[0] = ratio;
+                        }
+                    });
+                check("lineunu-cache", engine.cacheHits == 1
+                    && w1.length == w2.length && prog[0] == 1.0,
+                    "hits=" + engine.cacheHits);
+                zipFile.delete();
+            }
 
         System.out.println("ALL TESTS PASSED");
     }

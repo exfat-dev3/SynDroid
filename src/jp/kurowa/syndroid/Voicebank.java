@@ -342,6 +342,61 @@ public class Voicebank {
         return FaveEngine.resampleCubic(out, sampleRate, FaveEngine.SR);
     }
 
+    /** WAVデコード（ステレオ保持）: {L, R} 44100Hz。モノラルは両ch同じ */
+    public static double[][] decodeWavStereo(byte[] b) throws IOException {
+        if (b.length < 44 || !(b[0]=='R'&&b[1]=='I'&&b[2]=='F'&&b[3]=='F'))
+            throw new IOException("WAV形式ではありません / not a WAV file");
+        ByteBuffer bb = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN);
+        int format = 1, channels = 1, sampleRate = 44100, bits = 16;
+        int dataOff = -1, dataLen = 0;
+        int pos = 12;
+        while (pos + 8 <= b.length) {
+            String id = new String(b, pos, 4, Charset.forName("US-ASCII"));
+            int size = bb.getInt(pos + 4);
+            if (id.equals("fmt ")) {
+                format = bb.getShort(pos + 8) & 0xFFFF;
+                channels = Math.max(1, bb.getShort(pos + 10) & 0xFFFF);
+                sampleRate = bb.getInt(pos + 12);
+                bits = bb.getShort(pos + 22) & 0xFFFF;
+                if (format == 0xFFFE && size >= 40)
+                    format = bb.getShort(pos + 32) & 0xFFFF;
+            } else if (id.equals("data")) {
+                dataOff = pos + 8; dataLen = Math.min(size, b.length - dataOff);
+                break;
+            }
+            pos += 8 + size + (size % 2);
+        }
+        if (dataOff < 0)
+            throw new IOException("WAVのdataチャンクがありません / no data chunk");
+        int bytesPer = Math.max(1, bits / 8);
+        int frames = dataLen / (bytesPer * channels);
+        double[] left = new double[frames], right = new double[frames];
+        for (int i = 0; i < frames; i++) {
+            for (int ch = 0; ch < Math.min(2, channels); ch++) {
+                int off = dataOff + (i * channels + ch) * bytesPer;
+                double v;
+                if (format == 3) {
+                    v = bits == 64 ? bb.getDouble(off) : bb.getFloat(off);
+                } else if (bits == 8) {
+                    v = ((b[off] & 0xFF) - 128) / 128.0;
+                } else if (bits == 16) {
+                    v = bb.getShort(off) / 32768.0;
+                } else if (bits == 24) {
+                    int x = (b[off]&0xFF) | ((b[off+1]&0xFF)<<8)
+                        | (b[off+2]<<16);
+                    v = x / 8388608.0;
+                } else if (bits == 32) {
+                    v = bb.getInt(off) / 2147483648.0;
+                } else v = 0;
+                if (ch == 0) left[i] = v; else right[i] = v;
+            }
+            if (channels == 1) right[i] = left[i];
+        }
+        return new double[][]{
+            FaveEngine.resampleCubic(left, sampleRate, FaveEngine.SR),
+            FaveEngine.resampleCubic(right, sampleRate, FaveEngine.SR)};
+    }
+
     /** 16bit WAVエンコード */
     public static byte[] encodeWav(double[] samples) {
         ByteBuffer bb = ByteBuffer.allocate(44 + samples.length * 2).order(ByteOrder.LITTLE_ENDIAN);

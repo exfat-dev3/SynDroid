@@ -33,6 +33,7 @@ public class Sdp {
         public String engineId = Sde.BUILTIN_ID;
         public double portamentoMs = 50;
         public String aliasMode = Voicebank.ResolveMode.VCV_FIRST.id;
+        public String author = "", comment = "", genre = ""; // メタデータ
         public final List<NoteData> notes = new ArrayList<NoteData>();
     }
 
@@ -75,6 +76,9 @@ public class Sdp {
         field(sb, "  ", "engineId", p.engineId, true);
         numField(sb, "  ", "portamentoMs", p.portamentoMs, true);
         field(sb, "  ", "aliasMode", p.aliasMode, true);
+        field(sb, "  ", "author", p.author, true);
+        field(sb, "  ", "comment", p.comment, true);
+        field(sb, "  ", "genre", p.genre, true);
         sb.append("  \"notes\": [\n");
         for (int i = 0; i < p.notes.size(); i++) {
             NoteData n = p.notes.get(i);
@@ -145,7 +149,7 @@ public class Sdp {
         if (p.name.isEmpty()) p.name = "Untitled";
         p.bpm = Sde.num(m.get("bpm"), 120);
         p.beatsPerBar = (int) Sde.num(m.get("beatsPerBar"), 4);
-        if (p.beatsPerBar != 3 && p.beatsPerBar != 4) p.beatsPerBar = 4;
+        if (p.beatsPerBar < 1 || p.beatsPerBar > 16) p.beatsPerBar = 4;
         p.singerId = Sde.str(m.get("singerId"));
         if (p.singerId.isEmpty()) p.singerId = "builtin";
         p.singerName = Sde.str(m.get("singerName"));
@@ -153,6 +157,9 @@ public class Sdp {
         if (p.engineId.isEmpty()) p.engineId = Sde.BUILTIN_ID;
         p.portamentoMs = Sde.num(m.get("portamentoMs"), 50);
         p.aliasMode = Voicebank.ResolveMode.fromId(Sde.str(m.get("aliasMode"))).id;
+        p.author = Sde.str(m.get("author"));
+        p.comment = Sde.str(m.get("comment"));
+        p.genre = Sde.str(m.get("genre"));
         Object notesObj = m.get("notes");
         if (notesObj instanceof List) {
             for (Object o : (List<?>) notesObj) {

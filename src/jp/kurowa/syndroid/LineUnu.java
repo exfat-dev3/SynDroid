@@ -236,6 +236,10 @@ public class LineUnu {
         public Enunu.Info info;
         public int mgcDim = 40, bapDim = 0;
         public final List<String> warnings = new ArrayList<String>();
+        // 推論キャッシュ（同じプロジェクト内容なら再推論しない）
+        String cacheKey;
+        double[] cacheWave;
+        public int cacheHits = 0;
 
         public boolean ready() { return acousticModel != null; }
         public String describe(boolean en) {
@@ -311,14 +315,38 @@ public class LineUnu {
      * プロジェクトをLineUnUで歌唱合成する。
      * @return 44100Hzモノラル波形（-1..1）
      */
+    /** 進捗コールバック（0..1）。キャンセルは例外で知らせる */
+    public interface Progress {
+        void onProgress(double ratio, String stage) throws IOException;
+    }
+    static String cacheKeyOf(Sdp.ProjectData proj) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(proj.bpm).append('|').append(proj.singerId);
+        for (Sdp.NoteData n : proj.notes)
+            sb.append('|').append(n.beat).append(',').append(n.len)
+              .append(',').append(n.midi).append(',').append(n.lyric);
+        return sb.toString();
+    }
     public static double[] synthesize(Engine e, Sdp.ProjectData proj)
             throws IOException {
+        return synthesize(e, proj, null);
+    }
+    public static double[] synthesize(Engine e, Sdp.ProjectData proj,
+            Progress progress) throws IOException {
         if (e == null || !e.ready())
             throw new IOException("LineUnU: acousticモデルが読み込まれていません");
+        String key = cacheKeyOf(proj);
+        if (key.equals(e.cacheKey) && e.cacheWave != null) {
+            e.cacheHits++;
+            if (progress != null) progress.onProgress(1.0, "cache");
+            return e.cacheWave.clone();
+        }
+        if (progress != null) progress.onProgress(0.05, "phones");
         List<Phone> phones = notesToPhones(proj.notes, proj.bpm);
         if (phones.isEmpty()) return new double[SR / 2];
 
         // durationモデルがあれば音素長を推定して上書き（異常値は無視）
+        if (progress != null) progress.onProgress(0.2, "duration");
         if (e.durationModel != null) {
             try {
                 int dim = inputFeatureDim(e.durationModel, 128);
@@ -363,6 +391,7 @@ public class LineUnu {
             framePh[f] = phones.get(pi).ph;
         }
 
+        if (progress != null) progress.onProgress(0.45, "acoustic");
         float[][] acoustic;
         try {
             acoustic = fromTensor(e.acousticModel.run1(toTensor(frameFeat)));
@@ -372,7 +401,12 @@ public class LineUnu {
         }
         if (acoustic.length == 0)
             throw new IOException("LineUnU: acousticモデルの出力が空です");
-        return vocode(e, acoustic, frameMidi, framePh);
+        if (progress != null) progress.onProgress(0.8, "vocode");
+        double[] wave = vocode(e, acoustic, frameMidi, framePh);
+        e.cacheKey = key;
+        e.cacheWave = wave.clone();
+        if (progress != null) progress.onProgress(1.0, "done");
+        return wave;
     }
 
     /**

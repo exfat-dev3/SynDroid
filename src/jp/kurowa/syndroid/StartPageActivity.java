@@ -139,7 +139,7 @@ public class StartPageActivity extends Activity {
         body.addView(newProject);
 
         Button openProject = new Button(this);
-        openProject.setText(Strings.openProjectBtn + " (.sdp/.ust)");
+        openProject.setText(Strings.openProjectBtn + " (.sdp/.ust/.ustx)");
         openProject.setAllCaps(false);
         openProject.setTextSize(16);
         openProject.setPadding(dp(20), dp(10), dp(20), dp(10));
@@ -450,7 +450,7 @@ public class StartPageActivity extends Activity {
                 Uri uri = Uri.parse(e.uri);
                 byte[] bytes = readAll(uri);
                 String name = e.name, singer = e.singerName;
-                if (!Ust.looksLikeUst(bytes)) {
+                if (!Ust.looksLikeUst(bytes) && !Ustx.looksLikeUstx(bytes)) {
                     Sdp.ProjectData p = Sdp.parse(bytes);
                     name = p.name; singer = p.singerName;
                     AppUi.recordRecent(StartPageActivity.this, uri,
@@ -609,7 +609,7 @@ public class StartPageActivity extends Activity {
             new Thread(new Runnable() { public void run() {
                 try {
                     byte[] bytes = readAll(uri);
-                    if (!Ust.looksLikeUst(bytes)) {
+                    if (!Ust.looksLikeUst(bytes) && !Ustx.looksLikeUstx(bytes)) {
                         try {
                             Sdp.ProjectData p = Sdp.parse(bytes);
                             AppUi.recordRecent(StartPageActivity.this, uri,
