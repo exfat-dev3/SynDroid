@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SynDroid独自UI: フラット・角丸8dp・枠線・影/リップルなし -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <corners android:radius="8dp"/>
+            <solid android:color="#E4D9C4"/>
+            <stroke android:width="3dp" android:color="#8A7A5C"/>
+            <padding android:left="10dp" android:top="4dp"
+                android:right="10dp" android:bottom="4dp"/>
+        </shape>
+    </item>
+    <item android:state_enabled="false">
+        <shape android:shape="rectangle">
+            <corners android:radius="8dp"/>
+            <solid android:color="#66FFFDF8"/>
+            <stroke android:width="2dp" android:color="#B8A88F"/>
+            <padding android:left="10dp" android:top="4dp"
+                android:right="10dp" android:bottom="4dp"/>
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="8dp"/>
+            <solid android:color="#FFFDF8"/>
+            <stroke android:width="2dp" android:color="#B8A88F"/>
+            <padding android:left="10dp" android:top="4dp"
+                android:right="10dp" android:bottom="4dp"/>
+        </shape>
+    </item>
+</selector>

@@ -201,6 +201,89 @@ public class TestMain {
         }
         return Double.NaN;
     }
+    // ---- 合成ONNXモデル生成（protobuf手書き） ----
+    static byte[] pbVarint(long v) {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        while (true) {
+            int c = (int) (v & 0x7F); v >>>= 7;
+            if (v == 0) { b.write(c); break; }
+            b.write(c | 0x80);
+        }
+        return b.toByteArray();
+    }
+    static byte[] pbField(int field, byte[] payload) throws Exception {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        b.write(pbVarint((field << 3) | 2));
+        b.write(pbVarint(payload.length));
+        b.write(payload);
+        return b.toByteArray();
+    }
+    static byte[] pbStr(int field, String s) throws Exception {
+        return pbField(field, s.getBytes("UTF-8"));
+    }
+    static byte[] pbInt(int field, long v) throws Exception {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        b.write(pbVarint((field << 3) | 0));
+        b.write(pbVarint(v));
+        return b.toByteArray();
+    }
+    static byte[] cat(byte[]... parts) throws Exception {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        for (byte[] p : parts) b.write(p);
+        return b.toByteArray();
+    }
+    static byte[] pbTensor(String name, int[] dims, float[] data) throws Exception {
+        ByteArrayOutputStream dimsPacked = new ByteArrayOutputStream();
+        for (int d : dims) dimsPacked.write(pbVarint(d));
+        java.nio.ByteBuffer raw = java.nio.ByteBuffer.allocate(data.length * 4)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        for (float v : data) raw.putFloat(v);
+        return cat(pbField(1, dimsPacked.toByteArray()),
+            pbInt(2, 1), pbStr(8, name), pbField(9, raw.array()));
+    }
+    static byte[] pbNode(String op, String[] ins, String[] outs,
+            byte[]... attrs) throws Exception {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        for (String in : ins) b.write(pbStr(1, in));
+        for (String out : outs) b.write(pbStr(2, out));
+        b.write(pbStr(4, op));
+        for (byte[] a : attrs) b.write(pbField(5, a));
+        return b.toByteArray();
+    }
+    static byte[] pbAttrInt(String name, long v) throws Exception {
+        return cat(pbStr(1, name), pbInt(3, v));
+    }
+    static byte[] pbAttrInts(String name, long... vs) throws Exception {
+        ByteArrayOutputStream packed = new ByteArrayOutputStream();
+        for (long v : vs) packed.write(pbVarint(v));
+        return cat(pbStr(1, name), pbField(8, packed.toByteArray()));
+    }
+    static byte[] pbValueInfo(String name, int... dims) throws Exception {
+        ByteArrayOutputStream shape = new ByteArrayOutputStream();
+        for (int d : dims) shape.write(pbField(1, pbInt(1, d)));
+        byte[] tensorType = cat(pbInt(1, 1), pbField(2, shape.toByteArray()));
+        byte[] type = pbField(1, tensorType);
+        return cat(pbStr(1, name), pbField(2, type));
+    }
+    static byte[] pbModel(byte[] graph) throws Exception {
+        return cat(pbInt(1, 7), pbStr(2, "syndroid-test"), pbField(7, graph));
+    }
+    /** Gemm+Relu の小さなモデル: [1,T,inDim] -> [1,T,outDim]（2D化はReshape省略、MatMul相当） */
+    static byte[] synthGemmModel(int inDim, int outDim, float[] bias)
+            throws Exception {
+        float[] w = new float[inDim * outDim];
+        java.util.Random rnd = new java.util.Random(42);
+        for (int i = 0; i < w.length; i++) w[i] = (rnd.nextFloat() - 0.5f) * 0.1f;
+        byte[] graph = cat(
+            pbField(1, pbNode("MatMul", new String[]{"x", "W"}, new String[]{"y0"})),
+            pbField(1, pbNode("Add", new String[]{"y0", "B"}, new String[]{"y"})),
+            pbField(5, pbTensor("W", new int[]{inDim, outDim}, w)),
+            pbField(5, pbTensor("B", new int[]{outDim}, bias)),
+            pbField(11, pbValueInfo("x", 1, -1, inDim)),
+            pbField(12, pbValueInfo("y", 1, -1, outDim)));
+        return pbModel(graph);
+    }
+
     public static void main(String[] args) throws Exception {
         // 1) 合成母音 220Hz(0.5s) → E4 329.63Hz / 1.0s（音程変更＋2倍伸縮）
         double[] input = synthVowel(220, 0.5);
@@ -1384,30 +1467,32 @@ public class TestMain {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
             // v1.3.7 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 12 && notes.get(0).version.equals("1.3.7")
-                && notes.get(1).version.equals("1.3.6")
-                && notes.get(2).version.equals("1.3.5")
-                && notes.get(3).version.equals("1.3.4")
-                && notes.get(4).version.equals("1.3.3")
-                && notes.get(5).version.equals("1.3.2")
-                && notes.get(6).version.equals("1.3.1")
-                && notes.get(7).version.equals("1.3")
-                && notes.get(8).version.equals("1.2.1")
-                && notes.get(9).version.equals("1.2")
-                && notes.get(10).version.equals("1.1-pre")
-                && notes.get(11).version.equals("1.0")
+                notes.size() == 13 && notes.get(0).version.equals("1.4.0-beta.1")
+                && notes.get(1).version.equals("1.3.7")
+                && notes.get(2).version.equals("1.3.6")
+                && notes.get(3).version.equals("1.3.5")
+                && notes.get(4).version.equals("1.3.4")
+                && notes.get(5).version.equals("1.3.3")
+                && notes.get(6).version.equals("1.3.2")
+                && notes.get(7).version.equals("1.3.1")
+                && notes.get(8).version.equals("1.3")
+                && notes.get(9).version.equals("1.2.1")
+                && notes.get(10).version.equals("1.2")
+                && notes.get(11).version.equals("1.1-pre")
+                && notes.get(12).version.equals("1.0")
                 && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
                 && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty()
                 && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty()
                 && !notes.get(3).ja.isEmpty() && !notes.get(3).en.isEmpty()
                 && !notes.get(4).ja.isEmpty() && !notes.get(4).en.isEmpty()
-                && !notes.get(5).ja.isEmpty() && !notes.get(5).en.isEmpty(),
+                && !notes.get(5).ja.isEmpty() && !notes.get(5).en.isEmpty()
+                && !notes.get(6).ja.isEmpty() && !notes.get(6).en.isEmpty(),
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("1.3.7")
-                && ReleaseNotes.VERSION_CODE == 25
-                && ReleaseNotes.text(false).contains("v1.3.7")
+                && ReleaseNotes.VERSION_NAME.equals("1.4.0-beta.1")
+                && ReleaseNotes.VERSION_CODE == 26
+                && ReleaseNotes.text(false).contains("v1.4.0-beta.1")
                 && ReleaseNotes.text(false).contains("v1.3.5")
                 && ReleaseNotes.text(false).contains("v1.3.4")
                 && ReleaseNotes.text(false).contains("v1.3.3")
@@ -1626,6 +1711,163 @@ public class TestMain {
                 vb.close();
             }
         }
+
+        // ---- ベータ機能 + LineUnU（合成ONNXモデルで検証） ----
+        {
+            // Beta純ロジック
+            check("beta-sample", Beta.sampleSong(false).notes.size() >= 16
+                && Beta.sampleSong(true).name.equals("Sample Song"), "");
+            List<Sdp.NoteData> mel = Beta.melodyOverChords(0, 4, 4, 123L, null);
+            boolean noOverlap = true; double prevEnd = -1;
+            List<Sdp.NoteData> sortedMel = new ArrayList<Sdp.NoteData>(mel);
+            Collections.sort(sortedMel, new Comparator<Sdp.NoteData>() {
+                public int compare(Sdp.NoteData a, Sdp.NoteData b) {
+                    return Double.compare(a.beat, b.beat);
+                }
+            });
+            for (Sdp.NoteData nd : sortedMel) {
+                if (nd.beat < prevEnd - 1e-9) noOverlap = false;
+                prevEnd = nd.beat + nd.len;
+            }
+            check("beta-melody", !mel.isEmpty() && noOverlap, "n=" + mel.size());
+            check("beta-chord-guide",
+                Beta.chordGuideNotes(0, 4, 4).size() == 4, "");
+            check("beta-tap-tempo",
+                Math.abs(Beta.tapTempo(new long[]{0, 500, 1000, 1500}) - 120) < 1
+                && Double.isNaN(Beta.tapTempo(new long[]{0})), "");
+            check("beta-time-sig", Beta.beatsPerBar(6, 8) == 3.0, "");
+            Map<String, String> sm = new TreeMap<String, String>();
+            sm.put("a", "1"); sm.put("b", "x=y");
+            check("beta-settings-io",
+                Beta.importSettings(Beta.exportSettings(sm)).equals(sm), "");
+            check("beta-tutorial-faq", Beta.tutorial(false).length >= 5
+                && Beta.faq(false).length >= 6
+                && Beta.tutorial(true).length >= 5, "");
+            check("beta-note-color",
+                Beta.noteColor(60, 1, 0) != Beta.noteColor(61, 1, 0)
+                && Beta.noteColor(60, 0.25, 1) != Beta.noteColor(60, 4, 1), "");
+
+            // 音素変換
+            check("lineunu-phonemes",
+                LineUnu.lyricToPhonemes("か").equals(Arrays.asList("k", "a"))
+                && LineUnu.lyricToPhonemes("a しょ").equals(Arrays.asList("sh", "o"))
+                && LineUnu.lyricToPhonemes("ん").equals(Arrays.asList("N")), "");
+
+            // 合成ONNX: MatMul+Add
+            float[] bias16 = new float[8];
+            Arrays.fill(bias16, 0.5f);
+            Onnx.Model gemm = Onnx.parse(synthGemmModel(16, 8, bias16));
+            Onnx.Tensor in = new Onnx.Tensor(new int[]{1, 3, 16});
+            Arrays.fill(in.data, 0.1f);
+            Onnx.Tensor gout = gemm.run1(in);
+            check("onnx-matmul-add", gout.shape.length == 3
+                && gout.shape[1] == 3 && gout.shape[2] == 8
+                && Math.abs(gout.data[0]) > 0.01, gout.shapeStr());
+            check("onnx-unsupported-list", gemm.unsupportedOps().isEmpty(), "");
+
+            // 合成ONNX: GRU（hidden=4, input=3, seq=2, batch=1）
+            {
+                int H = 4, I = 3;
+                float[] W = new float[3 * H * I], R = new float[3 * H * H];
+                float[] B = new float[6 * H];
+                java.util.Random rnd = new java.util.Random(7);
+                for (int i = 0; i < W.length; i++) W[i] = (rnd.nextFloat() - .5f) * .4f;
+                for (int i = 0; i < R.length; i++) R[i] = (rnd.nextFloat() - .5f) * .4f;
+                byte[] graph = cat(
+                    pbField(1, pbNode("GRU",
+                        new String[]{"x", "W", "R", "B"}, new String[]{"y", "yh"},
+                        pbAttrInt("hidden_size", H))),
+                    pbField(5, pbTensor("W", new int[]{1, 3 * H, I}, W)),
+                    pbField(5, pbTensor("R", new int[]{1, 3 * H, H}, R)),
+                    pbField(5, pbTensor("B", new int[]{1, 6 * H}, B)),
+                    pbField(11, pbValueInfo("x", 2, 1, I)),
+                    pbField(12, pbValueInfo("y", 2, 1, H)));
+                Onnx.Model gru = Onnx.parse(pbModel(graph));
+                Onnx.Tensor gx = new Onnx.Tensor(new int[]{2, 1, I});
+                Arrays.fill(gx.data, 0.3f);
+                Onnx.Tensor gy = gru.run1(gx);
+                boolean bounded = true;
+                for (float v : gy.data) if (Math.abs(v) > 1.01f) bounded = false;
+                check("onnx-gru", gy.shape[0] == 2 && gy.shape[2] == H
+                    && bounded, gy.shapeStr());
+            }
+            // 合成ONNX: Conv1d + Relu + Transpose + Concat + Slice
+            {
+                float[] cw = new float[2 * 1 * 3];
+                Arrays.fill(cw, 0.25f);
+                byte[] graph = cat(
+                    pbField(1, pbNode("Conv", new String[]{"x", "W", "B"},
+                        new String[]{"c"}, pbAttrInts("pads", 1, 1))),
+                    pbField(1, pbNode("Relu", new String[]{"c"}, new String[]{"y"})),
+                    pbField(5, pbTensor("W", new int[]{2, 1, 3}, cw)),
+                    pbField(5, pbTensor("B", new int[]{2}, new float[]{0, 0})),
+                    pbField(11, pbValueInfo("x", 1, 1, 5)),
+                    pbField(12, pbValueInfo("y", 1, 2, 5)));
+                Onnx.Model conv = Onnx.parse(pbModel(graph));
+                Onnx.Tensor cx = new Onnx.Tensor(new int[]{1, 1, 5});
+                Arrays.fill(cx.data, 1f);
+                Onnx.Tensor cy = conv.run1(cx);
+                check("onnx-conv-relu", cy.shape[1] == 2 && cy.shape[2] == 5
+                    && cy.data[2] > 0.5f, cy.shapeStr() + " v=" + cy.data[2]);
+            }
+            // 未対応オペレータは例外で知らせる（落とさない）
+            {
+                byte[] graph = cat(
+                    pbField(1, pbNode("MysteryOp", new String[]{"x"},
+                        new String[]{"y"})),
+                    pbField(11, pbValueInfo("x", 1, 4)),
+                    pbField(12, pbValueInfo("y", 1, 4)));
+                Onnx.Model badModel = Onnx.parse(pbModel(graph));
+                boolean threw = false;
+                try {
+                    badModel.run1(new Onnx.Tensor(new int[]{1, 4}));
+                } catch (Onnx.UnsupportedOpException e) {
+                    threw = e.getMessage().contains("MysteryOp");
+                }
+                check("onnx-unsupported-op", threw
+                    && badModel.unsupportedOps().contains("MysteryOp"), "");
+            }
+            // ENUNU音源ZIP（合成）→ LineUnU合成まで
+            {
+                int inDim = 16, mgc = 40, outDim = mgc + 3; // +lf0+vuv+bap
+                float[] bias = new float[outDim];
+                bias[mgc] = 5.57f;     // lf0 ≒ log(261Hz)
+                bias[mgc + 1] = 1f;    // vuv
+                byte[] acoustic = synthGemmModel(inDim, outDim, bias);
+                float[] durBias = new float[1];
+                durBias[0] = 20f;      // 20フレーム=100ms
+                byte[] duration = synthGemmModel(inDim, 1, durBias);
+                File zipFile = File.createTempFile("enunu-test", ".zip");
+                java.util.zip.ZipOutputStream zos =
+                    new java.util.zip.ZipOutputStream(
+                        new FileOutputStream(zipFile));
+                zos.putNextEntry(new java.util.zip.ZipEntry("enuconfig.yaml"));
+                zos.write(("name: TestENUNU\n"
+                    + "duration_model: duration.onnx\n"
+                    + "acoustic_model: acoustic.onnx\n").getBytes("UTF-8"));
+                zos.closeEntry();
+                zos.putNextEntry(new java.util.zip.ZipEntry("duration.onnx"));
+                zos.write(duration); zos.closeEntry();
+                zos.putNextEntry(new java.util.zip.ZipEntry("acoustic.onnx"));
+                zos.write(acoustic); zos.closeEntry();
+                zos.close();
+                Enunu.Info info = Enunu.inspectZip(zipFile);
+                check("enunu-inspect", info.enunu
+                    && "TestENUNU".equals(info.name), info.summary(false));
+                LineUnu.Engine engine = LineUnu.load(zipFile);
+                check("lineunu-load", engine.ready()
+                    && engine.durationModel != null, engine.describe(false));
+                Sdp.ProjectData sampleProj = Beta.sampleSong(false);
+                double[] wav = LineUnu.synthesize(engine, sampleProj);
+                double r = rms(wav);
+                System.out.printf("lineunu synth len=%d rms=%.4f%n",
+                    wav.length, r);
+                check("lineunu-synth", wav.length > FaveEngine.SR / 2
+                    && r > 0.001 && r < 1.0, "rms=" + r);
+                zipFile.delete();
+            }
+        }
+
         System.out.println("ALL TESTS PASSED");
     }
 }

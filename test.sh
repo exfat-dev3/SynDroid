@@ -11,7 +11,7 @@ JAVA="${JAVA_HOME:+$JAVA_HOME/bin/}java"
 PURE="Params FaveEngine TsuruEngine Voicebank Sde Sdp PitchCurve UiMath \
 History NoteLayout SjisZip Lyrics Envelope ToolMath Ust OtoEstimator \
 RecentProjects ReleaseNotes ZoomMath Experimental RandomNotes AutoSave \
-Midi Playback NoteOps Fx Omakase PitchPatterns"
+Midi Playback NoteOps Fx Omakase PitchPatterns Onnx Enunu Beta LineUnu"
 FILES=""
 for c in $PURE; do FILES="$FILES src/jp/kurowa/syndroid/$c.java"; done
 mkdir -p build/test-classes

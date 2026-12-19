@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 25;
-    public static final String VERSION_NAME = "1.3.7";
+    public static final int VERSION_CODE = 26;
+    public static final String VERSION_NAME = "1.4.0-beta.1";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("1.4.0-beta.1",
+            "・一般ユーザー向けベータ版: 初回チュートリアル（5画面・スキップ可）、サンプル曲、ヘルプ/FAQ、クラッシュ時に編集内容を自動保存して復元案内、文字サイズ設定\n・LineUnU: ENUNU音源形式（enuconfig.yaml＋ONNXモデル）に対応するスマホ単体推論エンジン。PCやサーバー不要・通信なし。純Java ONNX推論（MatMul/Gemm/GRU/LSTM/Conv等）＋歌詞→音素→duration→acoustic→ボコーダ合成。未対応モデル構成はエラー表示（ベータ: 実ENUNU音源での発音品質は未検証）\n・機能追加: コード進行ガイド、コードに沿うメロディ自動生成、かなクイック入力、歌詞フレーズ挿入、タップテンポ、拍子追加（6/8等）、ノート色分け（音階/長さ）＋小節色帯、WAV/プロジェクト共有、ガイド録音（再生に重ねる）、シンガー試聴、設定の書き出し/読み込み",
+            "\u2022 Public beta: first-run tutorial (5 screens, skippable), sample song, Help/FAQ, crash guard that autosaves edits, text size setting\n\u2022 LineUnU: on-device inference engine for ENUNU voicebanks (enuconfig.yaml + ONNX models). No PC/server/network. Pure-Java ONNX runtime (MatMul/Gemm/GRU/LSTM/Conv etc.) with lyric-to-phoneme, duration, acoustic and vocoder stages. Unsupported layouts show an error (beta: quality with real ENUNU voicebanks unverified)\n\u2022 New: chord progression guide, melody generation over chords, kana quick input, lyric phrases, tap tempo, more time signatures (6/8 etc.), note coloring by pitch/length + bar bands, WAV/project sharing, guide recording mixed into playback, singer preview, settings export/import"));
         list.add(new Entry("1.3.7",
             "・編集メニューの「神機能（編集）」を「その他機能」に改名し、メニューの一番下へ移動（中身はそのまま）\n・UIをMaterialデザインからSynDroid独自デザインに変更: 生成り基調＋青アクセント、フラットな角丸8dpボタンにはっきりした枠線、影・ピル型を廃止。押下/選択/再生状態が一目で分かり、ボタンは48dp以上で位置が跳ねない。画面サイズ・回転・文字拡大でも崩れにくい安定レイアウトに（テーマ切替は色替えとして維持）",
             "\u2022 Renamed the Edit menu's God Features submenu to More Tools and moved it to the bottom of the menu (contents unchanged)\n\u2022 New original SynDroid UI instead of Material design: warm off-white base with blue accent, flat 8dp-radius buttons with clear borders, no shadows or pill shapes. Pressed/selected/playing states are obvious, buttons are at least 48dp and do not jump around, and the layout stays stable across window sizes, rotation and font scaling (themes remain as color variants)"));

@@ -17,8 +17,11 @@ public class Singers {
         public String id, name;
         public int aliasCount;
         public boolean builtin;
+        public boolean enunu;      // ENUNU音源形式（enuconfig.yamlあり）
+        public String format = ""; // 表示用: UTAU / ENUNU など
         public String label(boolean en) {
             if (builtin) return en ? "Built-in Voice" : "内蔵ボイス";
+            if (enunu) return name + (en ? " [ENUNU / LineUnU]" : " [ENUNU・LineUnU]");
             return name + " (" + aliasCount + (en ? " samples)" : "音)");
         }
     }
@@ -49,6 +52,10 @@ public class Singers {
                     s.name = lines.length > 0 ? lines[0] : id;
                     s.aliasCount = lines.length > 1
                         ? Integer.parseInt(lines[1].trim()) : 0;
+                    if (lines.length > 2) {
+                        s.format = lines[2].trim();
+                        s.enunu = "ENUNU".equalsIgnoreCase(s.format);
+                    }
                     saved.add(s);
                 } catch (Exception ignored) {}
             }
@@ -94,10 +101,24 @@ public class Singers {
                     len += n;
                 }
             } finally { out.close(); in.close(); }
-            Voicebank vb = Voicebank.loadZip(tmp); // 解析のみ（WAVは読まない）
-            String name = vb.name;
-            int count = vb.aliasCount();
-            vb.close();
+            Enunu.Info enunuInfo = null;
+            try { enunuInfo = Enunu.inspectZip(tmp); } catch (Exception ignored) {}
+            String name; int count;
+            try {
+                Voicebank vb = Voicebank.loadZip(tmp); // 解析のみ（WAVは読まない）
+                name = vb.name;
+                count = vb.aliasCount();
+                vb.close();
+            } catch (IOException e) {
+                // oto.iniが無いENUNU音源でも、enuconfigがあれば取り込む
+                if (enunuInfo == null || !enunuInfo.enunu) throw e;
+                name = enunuInfo.name.isEmpty() ? "ENUNU Singer" : enunuInfo.name;
+                count = 0;
+            }
+            boolean isEnunu = enunuInfo != null && enunuInfo.enunu;
+            if (isEnunu && enunuInfo.name != null && !enunuInfo.name.isEmpty()
+                    && (name == null || name.isEmpty()))
+                name = enunuInfo.name;
             StringBuilder hex = new StringBuilder();
             byte[] digest = md.digest();
             for (int i = 0; i < 8; i++) hex.append(String.format("%02x", digest[i] & 0xFF));
@@ -106,9 +127,11 @@ public class Singers {
             if (dest.exists()) dest.delete();
             if (!tmp.renameTo(dest)) throw new IOException("音源ZIPを保存できません");
             writeBytes(new File(d, id + ".meta"),
-                (name + "\n" + count + "\n").getBytes(Charset.forName("UTF-8")));
+                (name + "\n" + count + "\n" + (isEnunu ? "ENUNU" : "UTAU") + "\n")
+                    .getBytes(Charset.forName("UTF-8")));
             Singer s = new Singer();
             s.id = id; s.name = name; s.aliasCount = count;
+            s.enunu = isEnunu; s.format = isEnunu ? "ENUNU" : "UTAU";
             return s;
         } catch (IOException | RuntimeException e) {
             tmp.delete();
@@ -122,6 +145,13 @@ public class Singers {
         File f = new File(dir(c), id + ".zip");
         if (!f.exists()) throw new IOException("singer not found: " + id);
         return Voicebank.loadZip(f);
+    }
+
+    /** シンガーのZIPファイル（LineUnU推論用）。無ければ null */
+    public static File zipFile(Context c, String id) {
+        if (id == null || BUILTIN_ID.equals(id)) return null;
+        File f = new File(dir(c), id + ".zip");
+        return f.exists() ? f : null;
     }
 
     public static boolean delete(Context c, String id) {

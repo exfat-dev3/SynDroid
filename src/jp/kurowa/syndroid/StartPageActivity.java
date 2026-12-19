@@ -71,6 +71,7 @@ public class StartPageActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         Strings.load(this);
+        BetaUi.installCrashGuard(this, null);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
 
@@ -106,6 +107,14 @@ public class StartPageActivity extends Activity {
         });
         titleCol.addView(title);
         titleCol.addView(sub);
+        TextView betaLabel = new TextView(this);
+        betaLabel.setText(Strings.en
+            ? "Beta build — features may change"
+            : "ベータ版 — 仕様が変わることがあります");
+        betaLabel.setTextColor(0xFFB26A00);
+        betaLabel.setTextSize(12);
+        betaLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        titleCol.addView(betaLabel);
         header.addView(titleCol);
         root.addView(header);
 
@@ -141,6 +150,52 @@ public class StartPageActivity extends Activity {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         openLp.topMargin = dp(12);
         body.addView(openProject, openLp);
+
+        Button sampleBtn = new Button(this);
+        sampleBtn.setText(Strings.en ? "▶ Play the sample song"
+            : "▶ サンプル曲を聞く");
+        sampleBtn.setAllCaps(false);
+        sampleBtn.setTextSize(16);
+        sampleBtn.setContentDescription(sampleBtn.getText());
+        sampleBtn.setPadding(dp(20), dp(10), dp(20), dp(10));
+        sampleBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { openSampleSong(); }
+        });
+        LinearLayout.LayoutParams sampleLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT);
+        sampleLp.topMargin = dp(12);
+        body.addView(sampleBtn, sampleLp);
+
+        LinearLayout helpRow = new LinearLayout(this);
+        helpRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button tutorialBtn = new Button(this);
+        tutorialBtn.setText(Strings.en ? "Tutorial" : "チュートリアル");
+        tutorialBtn.setAllCaps(false);
+        tutorialBtn.setContentDescription(tutorialBtn.getText());
+        tutorialBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                BetaUi.showTutorial(StartPageActivity.this, null);
+            }
+        });
+        Button faqBtn = new Button(this);
+        faqBtn.setText(Strings.en ? "Help / FAQ" : "ヘルプ / よくある質問");
+        faqBtn.setAllCaps(false);
+        faqBtn.setContentDescription(faqBtn.getText());
+        faqBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                BetaUi.showFaq(StartPageActivity.this);
+            }
+        });
+        helpRow.addView(tutorialBtn, new LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        helpRow.addView(faqBtn, new LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams helpLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT);
+        helpLp.topMargin = dp(12);
+        body.addView(helpRow, helpLp);
 
         // 前回の編集を復元（自動保存があるときだけ表示）
         autosaveContainer = new LinearLayout(this);
@@ -216,8 +271,39 @@ public class StartPageActivity extends Activity {
         ScrollView bodyScroll = new ScrollView(this);
         bodyScroll.addView(body);
         root.addView(bodyScroll);
+        BetaUi.applyTextScale(root, BetaUi.textScale(this));
         setContentView(root);
-        AppUi.maybeShowReleaseNotes(this);
+        BetaUi.maybeShowCrashNotice(this);
+        if (!BetaUi.tutorialDone(this)) {
+            BetaUi.showTutorial(this, null);
+        } else {
+            AppUi.maybeShowReleaseNotes(this);
+        }
+    }
+
+    /** サンプル曲（内蔵ボイスですぐ再生できるデモ）を開く */
+    void openSampleSong() {
+        new Thread(new Runnable() { public void run() {
+            try {
+                Sdp.ProjectData proj = Beta.sampleSong(Strings.en);
+                File f = new File(getCacheDir(), "sample.sdp");
+                FileOutputStream out = new FileOutputStream(f);
+                out.write(Sdp.toZip(proj)); out.close();
+                final String path = f.getAbsolutePath();
+                runOnUiThread(new Runnable() { public void run() {
+                    Intent intent = new Intent(StartPageActivity.this,
+                        NoteEditActivity.class);
+                    intent.putExtra("sdpFile", path);
+                    launchEditor(intent);
+                } });
+            } catch (final Exception e) {
+                runOnUiThread(new Runnable() { public void run() {
+                    AppToast.showLong(StartPageActivity.this,
+                        Strings.en ? "Could not open the sample song"
+                            : "サンプル曲を開けませんでした");
+                } });
+            }
+        } }).start();
     }
 
     /** 自動保存があれば「前回の編集を復元」カードを表示する */
@@ -444,6 +530,20 @@ public class StartPageActivity extends Activity {
             public void onClick(View v) { pick(REQ_BANK); }
         });
         form.addView(addZip);
+        Button previewSinger = new Button(this);
+        previewSinger.setText(Strings.en ? "Preview singer (\"a\")"
+            : "シンガー試聴（「あ」）");
+        previewSinger.setAllCaps(false);
+        previewSinger.setContentDescription(previewSinger.getText());
+        previewSinger.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                int i = singerSpinner.getSelectedItemPosition();
+                String id = i >= 0 && i < dialogSingers.size()
+                    ? dialogSingers.get(i).id : Singers.BUILTIN_ID;
+                BetaUi.previewSinger(StartPageActivity.this, id);
+            }
+        });
+        form.addView(previewSinger);
         Button delSinger = new Button(this);
         delSinger.setText(Strings.deleteSinger);
         delSinger.setAllCaps(false);

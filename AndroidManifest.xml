@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="jp.kurowa.syndroid" android:versionCode="25" android:versionName="1.3.7">
+    package="jp.kurowa.syndroid" android:versionCode="26" android:versionName="1.4.0-beta.1">
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <application android:label="SynDroid" android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/SynDroidTheme"
-        android:allowBackup="true">
+        android:allowBackup="true"
+        android:usesCleartextTraffic="false">
         <activity android:name=".StartPageActivity" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|fontScale|uiMode|locale|layoutDirection|touchscreen|navigation">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -16,5 +17,8 @@
         </activity>
         <activity android:name=".NoteEditActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|fontScale|uiMode|locale|layoutDirection|touchscreen|navigation"/>
         <activity android:name=".SingerMakerActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|fontScale|uiMode|locale|layoutDirection|touchscreen|navigation"/>
+    <provider android:name=".ShareProvider"
+            android:authorities="jp.kurowa.syndroid.share"
+            android:exported="false" android:grantUriPermissions="true"/>
     </application>
 </manifest>
