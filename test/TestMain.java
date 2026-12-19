@@ -1476,22 +1476,23 @@ public class TestMain {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
             // v1.3.7 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 16 && notes.get(0).version.equals("1.4.0-beta.4")
-                && notes.get(1).version.equals("1.4.0-beta.3")
-                && notes.get(2).version.equals("1.4.0-beta.2")
-                && notes.get(3).version.equals("1.4.0-beta.1")
-                && notes.get(4).version.equals("1.3.7")
-                && notes.get(5).version.equals("1.3.6")
-                && notes.get(6).version.equals("1.3.5")
-                && notes.get(7).version.equals("1.3.4")
-                && notes.get(8).version.equals("1.3.3")
-                && notes.get(9).version.equals("1.3.2")
-                && notes.get(10).version.equals("1.3.1")
-                && notes.get(11).version.equals("1.3")
-                && notes.get(12).version.equals("1.2.1")
-                && notes.get(13).version.equals("1.2")
-                && notes.get(14).version.equals("1.1-pre")
-                && notes.get(15).version.equals("1.0")
+                notes.size() == 17 && notes.get(0).version.equals("1.4.0-beta.5")
+                && notes.get(1).version.equals("1.4.0-beta.4")
+                && notes.get(2).version.equals("1.4.0-beta.3")
+                && notes.get(3).version.equals("1.4.0-beta.2")
+                && notes.get(4).version.equals("1.4.0-beta.1")
+                && notes.get(5).version.equals("1.3.7")
+                && notes.get(6).version.equals("1.3.6")
+                && notes.get(7).version.equals("1.3.5")
+                && notes.get(8).version.equals("1.3.4")
+                && notes.get(9).version.equals("1.3.3")
+                && notes.get(10).version.equals("1.3.2")
+                && notes.get(11).version.equals("1.3.1")
+                && notes.get(12).version.equals("1.3")
+                && notes.get(13).version.equals("1.2.1")
+                && notes.get(14).version.equals("1.2")
+                && notes.get(15).version.equals("1.1-pre")
+                && notes.get(16).version.equals("1.0")
                 && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
                 && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty()
                 && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty()
@@ -1499,9 +1500,9 @@ public class TestMain {
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("1.4.0-beta.4")
-                && ReleaseNotes.VERSION_CODE == 29
-                && ReleaseNotes.text(false).contains("v1.4.0-beta.4")
+                && ReleaseNotes.VERSION_NAME.equals("1.4.0-beta.5")
+                && ReleaseNotes.VERSION_CODE == 30
+                && ReleaseNotes.text(false).contains("v1.4.0-beta.5")
                 && ReleaseNotes.text(false).contains("v1.3.5")
                 && ReleaseNotes.text(false).contains("v1.3.4")
                 && ReleaseNotes.text(false).contains("v1.3.3")
@@ -1942,6 +1943,65 @@ public class TestMain {
                 Enunu.Info info = Enunu.inspectZip(zipFile);
                 check("enunu-onnx-only", info.enunu
                     && "Singer".equals(info.name), info.summary(false));
+                zipFile.delete();
+            }
+            // ENUNU: 5styles風（スタイル別フォルダ＋内ZIP＋vocoder＋大文字拡張子）
+            {
+                float[] bias = new float[43];
+                bias[40] = 5.57f; bias[41] = 1f;
+                byte[] acoustic = synthGemmModel(16, 43, bias);
+                float[] durBias = new float[1]; durBias[0] = 20f;
+                byte[] duration = synthGemmModel(16, 1, durBias);
+                // スタイル1は内ZIP、スタイル2はフォルダ直置き
+                java.io.ByteArrayOutputStream innerBos =
+                    new java.io.ByteArrayOutputStream();
+                java.util.zip.ZipOutputStream izos =
+                    new java.util.zip.ZipOutputStream(innerBos);
+                izos.putNextEntry(new java.util.zip.ZipEntry(
+                    "style1/model/acoustic_model.ONNX"));
+                izos.write(acoustic); izos.closeEntry();
+                izos.putNextEntry(new java.util.zip.ZipEntry(
+                    "style1/model/duration_model.onnx"));
+                izos.write(duration); izos.closeEntry();
+                izos.putNextEntry(new java.util.zip.ZipEntry(
+                    "style1/model/vocoder_hn-uSFGAN.onnx"));
+                izos.write(acoustic); izos.closeEntry();
+                izos.close();
+                File zipFile = File.createTempFile("enunu-5styles", ".zip");
+                java.util.zip.ZipOutputStream zos =
+                    new java.util.zip.ZipOutputStream(
+                        new FileOutputStream(zipFile));
+                zos.putNextEntry(new java.util.zip.ZipEntry(
+                    "ENUNU_Test_5styles/enuconfig.yaml"));
+                zos.write(("name: FiveStyles\n"
+                    + "acoustic_model: styles\\style1\\model\\acoustic_model.onnx\n"
+                    + "duration_model: styles\\style1\\model\\duration_model.onnx\n")
+                    .getBytes("UTF-8"));
+                zos.closeEntry();
+                zos.putNextEntry(new java.util.zip.ZipEntry(
+                    "ENUNU_Test_5styles/styles/style1.zip"));
+                zos.write(innerBos.toByteArray()); zos.closeEntry();
+                zos.putNextEntry(new java.util.zip.ZipEntry(
+                    "ENUNU_Test_5styles/styles/style2/model/acoustic_model.onnx"));
+                zos.write(acoustic); zos.closeEntry();
+                zos.close();
+                Enunu.Info info = Enunu.inspectZip(zipFile);
+                check("enunu-5styles-inspect", info.enunu
+                    && info.onnxCount >= 4, info.summary(false)
+                    + " onnx=" + info.onnxCount);
+                Enunu.ModelFiles mf = Enunu.loadModels(zipFile);
+                check("enunu-5styles-models",
+                    mf.onnx.containsKey("acoustic")
+                    && mf.onnx.containsKey("duration")
+                    && mf.onnx.containsKey("vocoder"),
+                    mf.onnx.keySet().toString() + " " + mf.foundPaths);
+                LineUnu.Engine engine = LineUnu.load(zipFile);
+                double[] wav = LineUnu.synthesize(
+                    engine, Beta.sampleSong(false));
+                check("enunu-5styles-synth", engine.ready()
+                    && engine.durationModel != null
+                    && wav.length > FaveEngine.SR / 2 && rms(wav) > 0.001,
+                    "rms=" + rms(wav));
                 zipFile.delete();
             }
         }

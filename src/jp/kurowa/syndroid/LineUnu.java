@@ -259,7 +259,8 @@ public class LineUnu {
         e.info = mf.info;
         if (mf.onnx.isEmpty())
             throw new IOException("ENUNU音源にONNXモデルが見つかりません。"
-                + "enuconfig.yamlとモデル（.onnx）が入った音源を選んでください");
+                + "enuconfig.yamlとモデル（.onnx）が入った音源を選んでください"
+                + "（" + mf.summary + "）");
         for (Map.Entry<String, byte[]> en : mf.onnx.entrySet()) {
             String key = en.getKey().toLowerCase(Locale.ROOT);
             Onnx.Model model;
@@ -272,14 +273,20 @@ public class LineUnu {
             List<String> unsupported = model.unsupportedOps();
             if (!unsupported.isEmpty())
                 e.warnings.add(key + ": 未対応オペレータ " + unsupported);
-            if (key.contains("duration")) e.durationModel = model;
+            if (key.contains("vocoder")) {
+                // uSFGAN等のvocoderはacousticと誤認しない（現状未使用）
+                e.warnings.add(key + ": vocoderモデルは未使用");
+            }
+            else if (key.contains("duration")) e.durationModel = model;
             else if (key.contains("timelag")) e.timelagModel = model;
             else if (key.contains("acoustic")) e.acousticModel = model;
             else if (e.acousticModel == null) e.acousticModel = model;
         }
         if (e.acousticModel == null)
             throw new IOException("acousticモデルが見つかりません。"
-                + "この音源構成にはLineUnUは対応していません");
+                + "この音源構成にはLineUnUは対応していません"
+                + "（見つかったモデル: " + mf.foundPaths + " / "
+                + mf.summary + "）");
         parseStreamDims(e, mf.configText);
         return e;
     }
