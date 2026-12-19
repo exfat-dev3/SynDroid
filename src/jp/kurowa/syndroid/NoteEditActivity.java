@@ -235,6 +235,7 @@ public class NoteEditActivity extends Activity {
     EditText propLyric, propMidi, propDetune, propPortamento, propIntensity,
         propVelocity, propModulation;
     CheckBox propVibOn;
+    TextView propEmptyLabel;
     SeekBar propVibDepth, propVibPeriod, propVibStart, propVibFadeIn,
         propVibFadeOut;
     Button[] laneButtons = new Button[3];
@@ -567,7 +568,12 @@ public class NoteEditActivity extends Activity {
     // ---------- UI ----------
     Button btn(String text, View.OnClickListener l) {
         Button b = new Button(this); b.setText(text); b.setOnClickListener(l);
-        b.setAllCaps(false); return b;
+        b.setAllCaps(false);
+        b.setTextSize(14);
+        b.setMinHeight(dp(40));
+        b.setMinimumHeight(dp(40));
+        b.setPadding(dp(10), dp(4), dp(10), dp(4));
+        return b;
     }
     LinearLayout row(View... views) {
         LinearLayout l = new LinearLayout(this);
@@ -576,7 +582,27 @@ public class NoteEditActivity extends Activity {
         for (View v : views) l.addView(v);
         return l;
     }
-    TextView label(String t) { TextView v = new TextView(this); v.setText(t); return v; }
+    TextView label(String t) {
+        TextView v = new TextView(this); v.setText(t);
+        v.setTextSize(14);
+        v.setTextColor(darkTheme() ? 0xFFEEEEEE : 0xFF333333);
+        return v;
+    }
+    /** 入力欄の見た目（背景・枠・文字色を明示して背景と同化させない） */
+    void styleInput(EditText input) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(darkTheme() ? 0xFF424242 : 0xFFFFFFFF);
+        bg.setCornerRadius(dp(6));
+        bg.setStroke(Math.max(1, dp(1)),
+            darkTheme() ? 0xFF757575 : 0xFFBDBDBD);
+        input.setBackground(bg);
+        input.setTextColor(darkTheme() ? 0xFFFFFFFF : 0xFF212121);
+        input.setHintTextColor(darkTheme() ? 0xFFBDBDBD : 0xFF9E9E9E);
+        input.setTextSize(14);
+        input.setSingleLine(true);
+        input.setMinHeight(dp(38));
+        input.setPadding(dp(8), dp(4), dp(8), dp(4));
+    }
 
     GradientDrawable roundBg(int color, int radiusDp) {
         GradientDrawable d = new GradientDrawable();
@@ -734,8 +760,9 @@ public class NoteEditActivity extends Activity {
 
         // 2段目: トランスポート
         bpmField = new EditText(this); bpmField.setText("120");
+        styleInput(bpmField);
         bpmField.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        bpmField.setWidth(dp(58)); bpmField.setTextSize(15);
+        bpmField.setWidth(dp(64)); bpmField.setTextSize(15);
         bpmField.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             public void onFocusChange(View v, boolean hasFocus) {
                 if (!hasFocus) {
@@ -782,11 +809,11 @@ public class NoteEditActivity extends Activity {
         speedButton.setContentDescription(Strings.playSpeed);
         timeLabel = label("00:00.000");
         timeLabel.setTypeface(Typeface.MONOSPACE); timeLabel.setTextSize(16);
-        undoButton = btn(Strings.en ? "↩ Undo" : "↩", new View.OnClickListener() {
+        undoButton = btn(Strings.undo, new View.OnClickListener() {
             public void onClick(View v) { doUndo(); }
         });
         undoButton.setContentDescription(Strings.undo);
-        redoButton = btn(Strings.en ? "↪ Redo" : "↪", new View.OnClickListener() {
+        redoButton = btn(Strings.redo, new View.OnClickListener() {
             public void onClick(View v) { doRedo(); }
         });
         redoButton.setContentDescription(Strings.redo);
@@ -923,14 +950,24 @@ public class NoteEditActivity extends Activity {
             ViewGroup.LayoutParams.MATCH_PARENT, dp(84)));
 
         // 編集行（スクロール・歌詞・フラグ・長さ・削除）
-        lyricField = new EditText(this); lyricField.setHint(Strings.lyricHint); lyricField.setWidth(dp(110));
-        flagsField = new EditText(this); flagsField.setHint(Strings.flagsHint); flagsField.setWidth(dp(110));
+        lyricField = new EditText(this); lyricField.setHint(Strings.lyricHint);
+        styleInput(lyricField);
+        lyricField.setLayoutParams(new LinearLayout.LayoutParams(dp(130),
+            ViewGroup.LayoutParams.WRAP_CONTENT));
+        flagsField = new EditText(this); flagsField.setHint(Strings.flagsHint);
+        styleInput(flagsField);
+        flagsField.setLayoutParams(new LinearLayout.LayoutParams(dp(130),
+            ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView lyricLabel = label(Strings.lyric);
+        lyricLabel.setPadding(dp(8), 0, dp(4), 0);
+        TextView flagsLabel = label(Strings.flags.trim());
+        flagsLabel.setPadding(dp(8), 0, dp(4), 0);
         LinearLayout editRow = row(
             btn("◀", new View.OnClickListener() { public void onClick(View v) { manualScrollAt = System.currentTimeMillis(); roll.beatOffset = Math.max(0, roll.beatOffset - 4); roll.invalidate(); bendLane.invalidate(); } }),
             btn("▶", new View.OnClickListener() { public void onClick(View v) { manualScrollAt = System.currentTimeMillis(); roll.beatOffset += 4; roll.invalidate(); bendLane.invalidate(); } }),
             btn(Strings.rangeUp, new View.OnClickListener() { public void onClick(View v) { roll.topMidi = Math.min(96, roll.topMidi + 12); roll.invalidate(); } }),
             btn(Strings.rangeDown, new View.OnClickListener() { public void onClick(View v) { roll.topMidi = Math.max(60, roll.topMidi - 12); roll.invalidate(); } }),
-            label(Strings.lyric), lyricField, label(Strings.flags), flagsField,
+            lyricLabel, lyricField, flagsLabel, flagsField,
             btn(Strings.apply, new View.OnClickListener() { public void onClick(View v) { applyFields(); } }),
             btn(Strings.lenMinus, new View.OnClickListener() { public void onClick(View v) {
                 if (selected != null) { pushHistory(); selected.len = Math.max(0.25, selected.len - 0.25); roll.invalidate(); bendLane.invalidate(); } } }),
@@ -969,7 +1006,7 @@ public class NoteEditActivity extends Activity {
         propertyPanel.setVisibility(propertyPanelOpen
             ? View.VISIBLE : View.GONE);
         outer.addView(propertyPanel, new LinearLayout.LayoutParams(
-            dp(220), ViewGroup.LayoutParams.MATCH_PARENT));
+            dp(280), ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(outer);
         syncFields();
         updateUndoButtons();
@@ -2436,7 +2473,7 @@ public class NoteEditActivity extends Activity {
         boolean groupPushed = false, penPushed = false, eraserPushed = false;
         double lastEraseBeat, lastEraseMidi;
         RollView(Context c) { super(c); }
-        float kbW() { return dp(52); }
+        float kbW() { return dp(64); }
         float rulerH() { return dp(40); }
         float cellW() { return (getWidth() - kbW()) / BEATS * (float)zoomX; }
         float cellH() { return (getHeight() - rulerH()) / ROWS * (float)zoomY; }
@@ -2635,10 +2672,10 @@ public class NoteEditActivity extends Activity {
                     String name = Voicebank.noteName(m);
                     boolean isC = ((m % 12) + 12) % 12 == 0;
                     paint.setColor(isC ? themeAccentColor() : 0xFF888888);
-                    paint.setTextSize(Math.min(dp(11), ch * 0.6f));
+                    paint.setTextSize(Math.min(dp(12), ch * 0.65f));
                     paint.setTypeface(isC ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
                     float tw = paint.measureText(name);
-                    cv.drawText(name, kb - tw - dp(4), y + ch * 0.72f, paint);
+                    cv.drawText(name, Math.max(dp(2), kb - tw - dp(5)), y + ch * 0.72f, paint);
                     paint.setTypeface(Typeface.DEFAULT);
                 }
             }
@@ -3116,8 +3153,12 @@ public class NoteEditActivity extends Activity {
                 paint.setColor(c == 0 ? 0xFF9E9E9E : 0xFFE0E0E0);
                 paint.setStrokeWidth(c == 0 ? 2 : 1);
                 cv.drawLine(roll.kbW(), y, getWidth(), y, paint);
-                paint.setColor(0xFF888888);
-                cv.drawText((c > 0 ? "+" : "") + (int)c, dp(2), y - dp(2), paint);
+                paint.setColor(0xFF666666);
+                String lab = (c > 0 ? "+" : "") + (int)c;
+                float ly = Math.max(dp(11),
+                    Math.min(getHeight() - dp(3), y + dp(3)));
+                cv.drawText(lab, roll.kbW() - paint.measureText(lab) - dp(5),
+                    ly, paint);
             }
             // ノート区間
             for (Note n : notes) {
@@ -3181,7 +3222,9 @@ public class NoteEditActivity extends Activity {
             paint.setColor(0xFF9E9E9E); paint.setStrokeWidth(1);
             cv.drawLine(roll.kbW(), defY, getWidth(), defY, paint);
             paint.setColor(0xFF888888); paint.setTextSize(dp(10));
-            cv.drawText(laneMode == 0 ? "DYN" : "VEL", dp(2), dp(12), paint);
+            String laneLab = laneMode == 0 ? "DYN" : "VEL";
+            cv.drawText(laneLab, roll.kbW() - paint.measureText(laneLab) - dp(5),
+                dp(13), paint);
             for (Note n : notes) {
                 float x1 = xForBeat(n.beat), x2 = xForBeat(n.beat + n.len);
                 if (x2 < roll.kbW() || x1 > getWidth()) continue;
@@ -4312,7 +4355,7 @@ public class NoteEditActivity extends Activity {
         TextView tv = label(text);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setTextColor(0xFF6A1B9A);
-        tv.setPadding(0, dp(12), 0, dp(2));
+        tv.setPadding(0, dp(10), 0, dp(2));
         form.addView(tv);
         return tv;
     }
@@ -4553,16 +4596,32 @@ public class NoteEditActivity extends Activity {
         }
         @Override protected void onDraw(Canvas cv) {
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(darkTheme() ? 0xFF303030 : 0xFFFAFAFA);
+            paint.setColor(darkTheme() ? 0xFF303030 : 0xFFF5F5F5);
             cv.drawRect(0, 0, getWidth(), getHeight(), paint);
             double total = totalBeat();
             float w = getWidth();
-            // 小節線
-            paint.setColor(darkTheme() ? 0xFF555555 : 0xFFE0E0E0);
-            paint.setStrokeWidth(1);
+            // 小節線＋小節番号（空プロジェクトでも帯が見えるように）
+            paint.setTextSize(dp(10));
             for (double b = 0; b <= total; b += beatsPerBar) {
                 float x = (float) (b / total * w);
+                paint.setColor(darkTheme() ? 0xFF616161 : 0xFFBDBDBD);
+                paint.setStrokeWidth(1);
                 cv.drawLine(x, 0, x, getHeight(), paint);
+                if (b < total) {
+                    paint.setColor(darkTheme() ? 0xFFBDBDBD : 0xFF757575);
+                    cv.drawText(String.valueOf((int)(b / beatsPerBar) + 1),
+                        x + dp(3), dp(12), paint);
+                }
+            }
+            paint.setColor(darkTheme() ? 0xFF616161 : 0xFFBDBDBD);
+            paint.setStrokeWidth(1);
+            cv.drawLine(0, getHeight() - 1, w, getHeight() - 1, paint);
+            if (notes.isEmpty()) {
+                paint.setColor(darkTheme() ? 0xFF9E9E9E : 0xFF9E9E9E);
+                paint.setTextSize(dp(11));
+                cv.drawText(L("パート（ノートを置くとここに表示）",
+                    "Parts (notes will appear here)"),
+                    dp(6), getHeight() - dp(6), paint);
             }
             // フレーズブロック
             paint.setTextSize(dp(10));
@@ -4620,11 +4679,11 @@ public class NoteEditActivity extends Activity {
         if (propertyPanel == null) return;
         if (open) {
             propertyPanel.setVisibility(View.VISIBLE);
-            propertyPanel.setTranslationX(dp(220));
+            propertyPanel.setTranslationX(dp(280));
             propertyPanel.animate().translationX(0).setDuration(180).start();
             refreshPropertyPanel();
         } else {
-            propertyPanel.animate().translationX(dp(220)).setDuration(150)
+            propertyPanel.animate().translationX(dp(280)).setDuration(150)
                 .withEndAction(new Runnable() {
                     public void run() {
                         if (!propertyPanelOpen)
@@ -4634,54 +4693,83 @@ public class NoteEditActivity extends Activity {
         }
     }
 
-    EditText panelInput(LinearLayout form, String labelText) {
+    EditText panelInput(LinearLayout form, String labelText, String hint) {
+        LinearLayout rowL = new LinearLayout(this);
+        rowL.setOrientation(LinearLayout.HORIZONTAL);
+        rowL.setGravity(Gravity.CENTER_VERTICAL);
         TextView tv = label(labelText);
-        tv.setTextSize(12);
-        tv.setPadding(0, dp(8), 0, 0);
-        form.addView(tv);
+        tv.setTextSize(13);
+        rowL.addView(tv, new LinearLayout.LayoutParams(dp(108),
+            ViewGroup.LayoutParams.WRAP_CONTENT));
         EditText input = new EditText(this);
-        form.addView(input);
+        styleInput(input);
+        input.setHint(hint);
+        rowL.addView(input, new LinearLayout.LayoutParams(0,
+            ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(2), 0, dp(2));
+        form.addView(rowL, lp);
         return input;
     }
     SeekBar panelSeek(LinearLayout form, String labelText, int max) {
+        LinearLayout rowL = new LinearLayout(this);
+        rowL.setOrientation(LinearLayout.HORIZONTAL);
+        rowL.setGravity(Gravity.CENTER_VERTICAL);
         TextView tv = label(labelText);
-        tv.setTextSize(12);
-        tv.setPadding(0, dp(8), 0, 0);
-        form.addView(tv);
+        tv.setTextSize(13);
+        rowL.addView(tv, new LinearLayout.LayoutParams(dp(108),
+            ViewGroup.LayoutParams.WRAP_CONTENT));
         SeekBar bar = new SeekBar(this);
         bar.setMax(max);
-        form.addView(bar);
+        bar.setMinHeight(dp(36));
+        android.content.res.ColorStateList tint =
+            android.content.res.ColorStateList.valueOf(themeAccentColor());
+        bar.setProgressTintList(tint);
+        bar.setThumbTintList(tint);
+        rowL.addView(bar, new LinearLayout.LayoutParams(0,
+            ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        form.addView(rowL);
         return bar;
     }
 
     LinearLayout buildPropertyPanel() {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(12), dp(10), dp(12), dp(16));
+        form.setPadding(dp(10), dp(8), dp(10), dp(12));
         form.setBackgroundColor(darkTheme() ? 0xFF303030 : 0xFFFAFAFA);
         TextView title = label(L("ノートプロパティ", "Note Properties"));
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextSize(16);
+        title.setTextSize(15);
         form.addView(title);
+        propEmptyLabel = label(L("ノート未選択（ノートを選ぶと編集できます）",
+            "No note selected"));
+        propEmptyLabel.setTextSize(12);
+        propEmptyLabel.setTextColor(darkTheme() ? 0xFFBDBDBD : 0xFF757575);
+        propEmptyLabel.setPadding(0, dp(2), 0, 0);
+        form.addView(propEmptyLabel);
         omHeader(form, L("基本", "Basic"));
-        propLyric = panelInput(form, L("歌詞", "Lyric"));
-        propMidi = panelInput(form, L("音程（MIDI）", "Pitch (MIDI)"));
+        propLyric = panelInput(form, L("歌詞", "Lyric"), L("あ", "a"));
+        propMidi = panelInput(form, L("音程（MIDI）", "Pitch (MIDI)"), "60");
         propMidi.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        propDetune = panelInput(form, L("微分音（cent）", "Detune (cents)"));
+        propDetune = panelInput(form, L("微分音（cent）", "Detune (cents)"), "0");
         propDetune.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
             | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
-        propIntensity = panelInput(form, L("強さ DYN", "Dynamics"));
+        propIntensity = panelInput(form, L("強さ DYN", "Dynamics"), "100");
         propIntensity.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        propVelocity = panelInput(form, L("子音速度 VEL", "Velocity"));
+        propVelocity = panelInput(form, L("子音速度 VEL", "Velocity"), "100");
         propVelocity.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        propModulation = panelInput(form, L("モジュレーション", "Modulation"));
+        propModulation = panelInput(form, L("モジュレーション", "Modulation"), "0");
         propModulation.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         omHeader(form, L("ポルタメント", "Portamento"));
-        propPortamento = panelInput(form, L("長さ（ms）", "Length (ms)"));
+        propPortamento = panelInput(form, L("長さ（ms）", "Length (ms)"), "50");
         propPortamento.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         omHeader(form, L("ビブラート", "Vibrato"));
         propVibOn = new CheckBox(this);
         propVibOn.setText(L("ビブラート", "Vibrato"));
+        propVibOn.setTextColor(darkTheme() ? 0xFFEEEEEE : 0xFF333333);
+        propVibOn.setMinHeight(dp(36));
         form.addView(propVibOn);
         propVibDepth = panelSeek(form, L("深さ（cent）", "Depth (cents)"), 100);
         propVibPeriod = panelSeek(form, L("周期（ms）", "Period (ms)"), 400);
@@ -4713,9 +4801,18 @@ public class NoteEditActivity extends Activity {
             propVibFadeOut};
         for (View v : views) {
             v.setEnabled(has);
-            v.setAlpha(has ? 1f : 0.4f);
+            v.setAlpha(has ? 1f : 0.55f);
         }
-        if (!has) return;
+        if (propEmptyLabel != null)
+            propEmptyLabel.setVisibility(has ? View.GONE : View.VISIBLE);
+        if (!has) {
+            propLyric.setText(""); propMidi.setText("");
+            propDetune.setText(""); propIntensity.setText("");
+            propVelocity.setText(""); propModulation.setText("");
+            propPortamento.setText("");
+            propVibOn.setChecked(false);
+            return;
+        }
         Note n = selected;
         propLyric.setText(n.lyric);
         propMidi.setText(String.valueOf(n.midi));

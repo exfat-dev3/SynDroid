@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 18;
-    public static final String VERSION_NAME = "1.3";
+    public static final int VERSION_CODE = 19;
+    public static final String VERSION_NAME = "1.3.1";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("1.3.1",
+            "・UI修正: 右ノートプロパティパネルの入力欄・スライダーが見えるように（枠・背景・ヒント表示、未選択時も項目が分かる見た目、幅280dp・行間を詰めて密度アップ）\n・下部の歌詞/フラグ入力欄の重なりを修正\n・Undo/Redoボタンを文字ラベル表示に（記号が表示されない環境対策）\n・パート帯に小節番号と空状態の案内を表示\n・左鍵盤の音名ラベルとベンドレーン目盛りの切れを修正、全体の行間・ボタン高さを調整",
+            "• UI fixes: note-property panel inputs/sliders are now visible (borders, backgrounds, hints, readable unselected state, 280dp width, tighter rows)\n• Fixed overlapping lyric/flags fields in the bottom bar\n• Undo/Redo buttons now use text labels (glyphs were missing on some devices)\n• Parts strip shows bar numbers and an empty-state hint\n• Fixed clipped keyboard note names and bend-lane scale labels; tightened spacing overall"));
         list.add(new Entry("1.3",
             "・OpenUtau風UI（デフォルト）: トラックヘッダー（M/S・音量）＋パート帯、ピンク鍵盤、右ノートプロパティパネル、表現レーン切替（DYN/PITD/VEL）。Androidネイティブ部品構成。設定のテーマで従来UI（紫）・ダーク・システム追従にも切替可\n・おまかせ自動調整: ツールメニュー「おまかせ…」。単独音変換・母音結合・を→お・母音音量・ピッチ点・子音速度130・語尾ノート・ビブラート等をカテゴリ別に設定して一括適用（Undo 1回分、Reset付き）\n・新機能50個: [ファイル] MIDI書き出し/読み込み、プロジェクト複製 [編集] 全選択・選択反転・ノート分割/結合・クオンタイズ・ヒューマナイズ・レガート・スタッカート・時間反転・音程ミラー・オクターブ上下・スケールスナップ・小節コピー/削除・空小節挿入 [歌詞] 検索置換・一括クリア・母音変換・休符挿入 [再生/音] ループ範囲・カウントイン・書き出しフェード・WAV正規化・リバーブ・エコー・コーラス・EQ・パン・マスターボリューム・全体gフラグ・息継ぎマーカー、メトロノーム・再生速度0.5〜1.5x [表示] テーマ・ノート色・小節番号/音名表示切替・歌詞文字サイズ・横画面固定・画面常時点灯・ズームリセット・全体フィット・再生ヘッド中央固定 [プロジェクト] 統計・自動バックアップ世代・テンプレート保存/読み込み・キーボードショートカット",
             "• OpenUtau-style UI (default): track header (M/S, volume) + parts strip, pink keyboard, right note-property panel, expression lanes (DYN/PITD/VEL), built from native Android widgets. Legacy purple / dark / follow-system themes in Settings\n• Omakase auto-tune: CV conversion, vowel smoothing, wo->o, per-vowel volume, pitch points, velocity 130, ending notes, vibrato and more, applied at once (one Undo step, with Reset)\n• 50 new features: MIDI export/import, duplicate project, select all/invert, split/join, quantize, humanize, legato, staccato, reverse time, pitch mirror, octave up/down, scale snap, copy/delete/insert bar, lyric find-replace/clear/vowel-only, insert rest, loop range, count-in, export fade, normalize, reverb, echo, chorus, EQ, pan, master volume, global g flag, breath markers, metronome, playback speed, themes, note colors, bar-number/note-name toggles, lyric text size, landscape lock, keep screen on, zoom reset, fit all, center playhead, statistics, backup generations, templates, keyboard shortcuts"));
