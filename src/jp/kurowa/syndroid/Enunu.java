@@ -395,10 +395,13 @@ public class Enunu {
 
     private static Info inspect(Collected c) throws IOException {
         Info info = new Info();
+        boolean pthModel = false, qst = false;
         for (Item it : c.items) {
-            if (baseName(it.path).trim().toLowerCase(Locale.ROOT)
-                    .endsWith(".onnx"))
+            String b = baseName(it.path).trim().toLowerCase(Locale.ROOT);
+            if (b.endsWith(".onnx"))
                 info.onnxCount++;
+            if (b.endsWith("_model.pth")) pthModel = true;
+            if (b.equals("qst.hed")) qst = true;
         }
         Item enu = findEntry(c, "enuconfig.yaml", "enuconfig.yml");
         Item ch = findEntry(c, "character.yaml", "character.yml");
@@ -407,7 +410,8 @@ public class Enunu {
         Item cfg = findModelConfig(c);
         // ENUNU判定: enuconfig / .onnxモデル / character.yamlのenunu指定 /
         // config.yamlのモデル参照 のどれかでENUNUとして扱う（oto.iniより優先）
-        info.enunu = enu != null || info.onnxCount > 0 || chEnunu || cfg != null;
+        info.enunu = enu != null || info.onnxCount > 0 || chEnunu || cfg != null
+            || (pthModel && qst); // SimpleEnunu形式（.pth）
         Item config = enu != null ? enu : (cfg != null ? cfg
                                  : (chEnunu ? ch : null));
         if (config != null) {

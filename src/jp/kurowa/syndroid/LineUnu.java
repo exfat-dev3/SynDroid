@@ -233,6 +233,8 @@ public class LineUnu {
     // ---------------- エンジン本体 ----------------
     public static class Engine {
         public Onnx.Model durationModel, acousticModel, timelagModel;
+        /** SimpleEnunu形式（.pth）音源の場合に使う */
+        public SimpleEnunu.Voicebank simple;
         public Enunu.Info info;
         public int mgcDim = 40, bapDim = 0;
         public final List<String> warnings = new ArrayList<String>();
@@ -241,7 +243,9 @@ public class LineUnu {
         double[] cacheWave;
         public int cacheHits = 0;
 
-        public boolean ready() { return acousticModel != null; }
+        public boolean ready() {
+            return acousticModel != null || simple != null;
+        }
         public String describe(boolean en) {
             StringBuilder sb = new StringBuilder();
             sb.append(ENGINE_NAME);
@@ -257,10 +261,22 @@ public class LineUnu {
         Enunu.ModelFiles mf = Enunu.loadModels(zip);
         Engine e = new Engine();
         e.info = mf.info;
-        if (mf.onnx.isEmpty())
-            throw new IOException("ENUNU音源にONNXモデルが見つかりません。"
-                + "enuconfig.yamlとモデル（.onnx）が入った音源を選んでください"
+        if (mf.onnx.isEmpty()) {
+            // ONNXが無ければSimpleEnunu形式（.pth）を試す
+            if (SimpleEnunu.isSimpleEnunu(zip)) {
+                e.simple = SimpleEnunu.load(zip);
+                e.warnings.addAll(e.simple.warnings);
+                if (e.info == null) e.info = new Enunu.Info();
+                if (e.info.name == null || e.info.name.isEmpty())
+                    e.info.name = e.simple.name;
+                e.mgcDim = 60; e.bapDim = 5;
+                return e;
+            }
+            throw new IOException("ENUNU音源にモデルが見つかりません。"
+                + "ONNX形式かSimpleEnunu形式（config.yaml＋*_model.pth＋"
+                + "qst.hed）の音源を選んでください"
                 + "（" + mf.summary + "）");
+        }
         for (Map.Entry<String, byte[]> en : mf.onnx.entrySet()) {
             String key = en.getKey().toLowerCase(Locale.ROOT);
             Onnx.Model model;
@@ -347,6 +363,12 @@ public class LineUnu {
             e.cacheHits++;
             if (progress != null) progress.onProgress(1.0, "cache");
             return e.cacheWave.clone();
+        }
+        if (e.simple != null) {
+            double[] wave = SimpleEnunu.synthesize(e.simple, proj, progress);
+            e.cacheKey = key;
+            e.cacheWave = wave.clone();
+            return wave;
         }
         if (progress != null) progress.onProgress(0.05, "phones");
         List<Phone> phones = notesToPhones(proj.notes, proj.bpm);

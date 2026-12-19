@@ -1476,23 +1476,24 @@ public class TestMain {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
             // v1.3.7 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 17 && notes.get(0).version.equals("1.4.0-beta.5")
-                && notes.get(1).version.equals("1.4.0-beta.4")
-                && notes.get(2).version.equals("1.4.0-beta.3")
-                && notes.get(3).version.equals("1.4.0-beta.2")
-                && notes.get(4).version.equals("1.4.0-beta.1")
-                && notes.get(5).version.equals("1.3.7")
-                && notes.get(6).version.equals("1.3.6")
-                && notes.get(7).version.equals("1.3.5")
-                && notes.get(8).version.equals("1.3.4")
-                && notes.get(9).version.equals("1.3.3")
-                && notes.get(10).version.equals("1.3.2")
-                && notes.get(11).version.equals("1.3.1")
-                && notes.get(12).version.equals("1.3")
-                && notes.get(13).version.equals("1.2.1")
-                && notes.get(14).version.equals("1.2")
-                && notes.get(15).version.equals("1.1-pre")
-                && notes.get(16).version.equals("1.0")
+                notes.size() == 18 && notes.get(0).version.equals("1.4.0-beta.6")
+                && notes.get(1).version.equals("1.4.0-beta.5")
+                && notes.get(2).version.equals("1.4.0-beta.4")
+                && notes.get(3).version.equals("1.4.0-beta.3")
+                && notes.get(4).version.equals("1.4.0-beta.2")
+                && notes.get(5).version.equals("1.4.0-beta.1")
+                && notes.get(6).version.equals("1.3.7")
+                && notes.get(7).version.equals("1.3.6")
+                && notes.get(8).version.equals("1.3.5")
+                && notes.get(9).version.equals("1.3.4")
+                && notes.get(10).version.equals("1.3.3")
+                && notes.get(11).version.equals("1.3.2")
+                && notes.get(12).version.equals("1.3.1")
+                && notes.get(13).version.equals("1.3")
+                && notes.get(14).version.equals("1.2.1")
+                && notes.get(15).version.equals("1.2")
+                && notes.get(16).version.equals("1.1-pre")
+                && notes.get(17).version.equals("1.0")
                 && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
                 && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty()
                 && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty()
@@ -1500,9 +1501,9 @@ public class TestMain {
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("1.4.0-beta.5")
-                && ReleaseNotes.VERSION_CODE == 30
-                && ReleaseNotes.text(false).contains("v1.4.0-beta.5")
+                && ReleaseNotes.VERSION_NAME.equals("1.4.0-beta.6")
+                && ReleaseNotes.VERSION_CODE == 31
+                && ReleaseNotes.text(false).contains("v1.4.0-beta.6")
                 && ReleaseNotes.text(false).contains("v1.3.5")
                 && ReleaseNotes.text(false).contains("v1.3.4")
                 && ReleaseNotes.text(false).contains("v1.3.3")
@@ -2328,6 +2329,82 @@ public class TestMain {
                 Sdp.ProjectData np = new Sdp.ProjectData();
                 check("sdp-unspecified-default",
                     !np.singerSpecified && !np.engineSpecified, "");
+            }
+
+            // ---- SimpleEnunu ----
+            {
+                // .npy読み込み
+                java.io.ByteArrayOutputStream nb =
+                    new java.io.ByteArrayOutputStream();
+                nb.write(0x93); nb.write('N'); nb.write('U'); nb.write('M');
+                nb.write('P'); nb.write('Y'); nb.write(1); nb.write(0);
+                String hdr = "{'descr': '<f4', 'fortran_order': False, "
+                    + "'shape': (3,), }";
+                while ((10 + hdr.length() + 1) % 64 != 0) hdr += " ";
+                hdr += "\n";
+                nb.write(hdr.length() & 0xff); nb.write((hdr.length() >> 8) & 0xff);
+                nb.write(hdr.getBytes("UTF-8"));
+                for (float v : new float[]{1.5f, -2f, 3.25f}) {
+                    int bits = Float.floatToIntBits(v);
+                    for (int i = 0; i < 4; i++) nb.write((bits >> (8 * i)) & 0xff);
+                }
+                float[] npy = SimpleEnunu.loadNpy(nb.toByteArray());
+                check("simpleenunu-npy", npy.length == 3
+                    && Math.abs(npy[0] - 1.5f) < 1e-6
+                    && Math.abs(npy[2] - 3.25f) < 1e-6,
+                    java.util.Arrays.toString(npy));
+
+                // pickleの任意コード実行拒否（os.system REDUCE）
+                java.io.ByteArrayOutputStream zb =
+                    new java.io.ByteArrayOutputStream();
+                java.util.zip.ZipOutputStream zos =
+                    new java.util.zip.ZipOutputStream(zb);
+                zos.putNextEntry(new java.util.zip.ZipEntry("model/data.pkl"));
+                zos.write(("cos\nsystem\n(S'echo hacked'\ntR.").getBytes("UTF-8"));
+                zos.closeEntry(); zos.close();
+                boolean pklRejected = false;
+                try { SimpleEnunu.loadPth(zb.toByteArray()); }
+                catch (Exception ex) { pklRejected = true; }
+                check("simpleenunu-pickle-reject", pklRejected, "");
+
+                // SimpleEnunu形式の認識（onnxなし）
+                File seZip = File.createTempFile("simpleenunu", ".zip");
+                seZip.deleteOnExit();
+                java.util.zip.ZipOutputStream z2 =
+                    new java.util.zip.ZipOutputStream(
+                        new FileOutputStream(seZip));
+                String[][] entries = {
+                    {"bank/config.yaml",
+                     "sample_rate: 48000\nacoustic:\n  subphone_features: coarse_coding\n"},
+                    {"bank/acoustic_model.pth", "dummy"},
+                    {"bank/qst.hed", "QS \"C-Phone_a\" {a}\n"},
+                    {"bank/oto.ini", ""},
+                };
+                for (String[] en : entries) {
+                    z2.putNextEntry(new java.util.zip.ZipEntry(en[0]));
+                    z2.write(en[1].getBytes("UTF-8"));
+                    z2.closeEntry();
+                }
+                z2.close();
+                check("simpleenunu-recognize",
+                    SimpleEnunu.isSimpleEnunu(seZip)
+                    && Enunu.inspectZip(seZip).enunu, "");
+
+                // 言語特徴量の次元と音素位置
+                Sdp.ProjectData sp = new Sdp.ProjectData();
+                sp.bpm = 120;
+                Sdp.NoteData sn = new Sdp.NoteData();
+                sn.beat = 0; sn.len = 1; sn.midi = 60; sn.lyric = "\u3042";
+                sp.notes.add(sn);
+                java.util.List<SimpleEnunu.SPhone> sph =
+                    SimpleEnunu.toPhones(new SimpleEnunu.Voicebank(),
+                        sp.notes, 120);
+                float[][] sfeat = SimpleEnunu.phoneFeatures(sph, 120);
+                check("simpleenunu-features",
+                    sph.size() == 3 && "a".equals(sph.get(1).ph)
+                    && sfeat[1].length == 112 && sfeat[1][11] == 1
+                    && sfeat[1][62] == 1,
+                    sph.size() + " phones");
             }
 
         System.out.println("ALL TESTS PASSED");

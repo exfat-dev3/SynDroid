@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 30;
-    public static final String VERSION_NAME = "1.4.0-beta.5";
+    public static final int VERSION_CODE = 31;
+    public static final String VERSION_NAME = "1.4.0-beta.6";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("1.4.0-beta.6",
+            "・LineUnUがSimpleEnunu形式音源（config.yaml＋*_model.pth＋qst.hed＋scaler .npy、ONNXなし）に対応: PyTorch .pthをコード実行なしで安全に読み（pickleはテンソル抽出のみ許可リスト方式）、duration→timelag→acoustic（lf0/mgc/bap diffusion/vuv）を純Javaでスマホ単体推論。kana2phonemes.tableの音素化と質問セット言語特徴量、scaler正規化に対応\n・制限（ベータ）: vocoder（uSFGAN）は未使用でWORLD簡易ボコーダ代替、diffusionは高速化のため6ステップ間引き、スタイルは標準固定、言語特徴量の一部（位置系・subphone）は近似のため発音・音質は本家SimpleEnunuと異なる場合あり。推論は重く、数秒のフレーズで数十秒かかることがある。未対応構成は理由をトースト表示。既存ONNX経路はそのまま",
+            "\u2022 LineUnU now supports SimpleEnunu voicebanks (config.yaml + *_model.pth + qst.hed + scaler .npy, no ONNX needed): PyTorch .pth files are parsed safely without code execution (allowlist pickle reader extracting tensors only), and duration/timelag/acoustic (lf0, mgc/bap diffusion, vuv) run in pure Java on-device. Includes kana2phonemes phonemization, question-set linguistic features and scaler normalization\n\u2022 Beta limitations: the uSFGAN vocoder is not used (simple WORLD vocoder instead), diffusion is reduced to 6 steps for speed, style is fixed to standard, and some linguistic features (position/subphone) are approximations, so pronunciation and quality may differ from SimpleEnunu. Inference is heavy and a few seconds of singing can take tens of seconds. Unsupported layouts show the reason in a toast. The existing ONNX path is unchanged"));
         list.add(new Entry("1.4.0-beta.5",
             "・ENUNUモデル発見を再帰探索に強化: スタイル別サブフォルダ（5styles等）・任意の深さ・大文字の.ONNX・ZIPの中のZIPに入ったモデルも見つける。enuconfig.yamlのモデルパス参照（バックスラッシュ区切り）も解決し、複数スタイルでは最初のスタイルを使い、uSFGAN等のvocoderモデルをacousticと誤認しない。モデルが見つからない場合は探索したフォルダと拡張子の内訳をエラーに表示",
             "\u2022 Stronger ENUNU model discovery: recursive search covers per-style subfolders (e.g. 5styles), any depth, uppercase .ONNX, and models inside nested ZIPs. Model paths referenced from enuconfig.yaml (including backslash separators) are resolved, the first style is used when several exist, and vocoder models such as uSFGAN are no longer mistaken for the acoustic model. When no model is found, the error shows which folders and file extensions were searched"));

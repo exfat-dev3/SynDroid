@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.4.0-beta.6
+
+- LineUnUがSimpleEnunu形式音源（config.yaml＋*_model.pth＋
+  qst.hed＋scaler .npy、ONNXなし）に対応。PyTorch .pthは
+  pickleをコード実行せず、許可リスト方式でテンソルだけを
+  抽出する純Javaパーサで安全に読み込む
+- duration（VariancePredictor/MDN）→timelag→acoustic
+  （BiLSTMResF0 lf0、mgc/bap GaussianDiffusion、vuv FFConvLSTM）
+  を純Javaでスマホ単体推論。kana2phonemes.tableによる音素化、
+  質問セット（QS/CQS）言語特徴量、scaler .npy正規化/
+  逆正規化、log_f0_conditioningに対応。並列化済み
+- 制限: vocoder（uSFGAN）は未使用でWORLD簡易ボコーダ代替。
+  diffusionは6ステップ間引き（本来100）。スタイルは標準固定。
+  位置系・subphone（coarse_coding）特徴は近似のため、発音・
+  音質は本家SimpleEnunuと異なる場合がある。推論は重く、
+  数秒のフレーズで数十秒かかることがある
+- 実音源（ENUNU_波音リツCC #4130 5styles）でデスクトップ
+  検証: 「あいうえお」5音（120BPM）が3.0秒・RMS 0.22・
+  ピーク0.95で生成され、音程も概ね追従（合成約41秒/VM）
+- 未対応アーキテクチャ/構成は理由をトースト表示。
+  既存ONNX経路は維持
+
 ## v1.4.0-beta.5
 
 - ENUNUモデル発見を再帰探索に強化。スタイル別サブフォルダ

@@ -1,4 +1,4 @@
-# SynDroid 1.4.0-beta.5（ベータ版）
+# SynDroid 1.4.0-beta.6（ベータ版）
 
 UTAU音源で歌わせる Android アプリ。ピアノロールにノートを置いて
 ひらがな歌詞を入れると歌います。音源なしでも内蔵フォルマント
@@ -79,6 +79,18 @@ formantScale。TSURU では `s` は包絡の平滑化量、`B` は非周期性
 今後の検証・改善が必要です。
 
 ## ベータ版の新機能
+
+### v1.4.0-beta.6
+
+- LineUnUがSimpleEnunu形式音源（config.yaml＋*_model.pth＋
+  qst.hed＋scaler .npy、ONNXなし）に対応。PyTorch .pthを
+  コード実行なしで安全に読み、duration→timelag→acoustic
+  （lf0/mgc/bap diffusion/vuv）を純Javaでスマホ単体推論
+- 制限: vocoder（uSFGAN）未使用でWORLD簡易ボコーダ代替、
+  diffusionは6ステップ間引き、スタイル標準固定、言語特徴量
+  一部近似。推論は重く数秒のフレーズで数十秒かかる場合あり。
+  実音源（波音リツCC）で「あいうえお」生成を数値確認済み
+  （3.0秒・RMS 0.22）。未対応構成は理由をトースト表示
 
 ### v1.4.0-beta.5
 
