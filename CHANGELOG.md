@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.4.0-beta.3
+
+- ENUNU音源ZIPの読み込み失敗を修正。判定条件を広げ、サブフォルダ内の
+  enuconfig.yaml / config.yaml（モデル参照あり）/ modelフォルダ内の
+  .onnx、character.yamlのenunu指定、.onnxだけの構成でもENUNUとして
+  認識する。取り込み時はENUNU判定をoto.ini解析より優先し、空の
+  oto.iniが同梱されていても「oto.iniにエイリアスがありません」で
+  落ちない。モデルパス解決もサブフォルダ対応。失敗時の案内文を改善
+
 ## v1.4.0-beta.2
 
 機能てんこ盛りバッチ。入口は「その他」タブ／メニューのベータ機能に集約し、

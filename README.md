@@ -1,4 +1,4 @@
-# SynDroid 1.4.0-beta.2（ベータ版）
+# SynDroid 1.4.0-beta.3（ベータ版）
 
 UTAU音源で歌わせる Android アプリ。ピアノロールにノートを置いて
 ひらがな歌詞を入れると歌います。音源なしでも内蔵フォルマント
@@ -79,6 +79,13 @@ formantScale。TSURU では `s` は包絡の平滑化量、`B` は非周期性
 今後の検証・改善が必要です。
 
 ## ベータ版の新機能
+
+### v1.4.0-beta.3
+
+- ENUNU音源ZIPの読み込み修正: サブフォルダ内の enuconfig.yaml /
+  config.yaml、modelフォルダ内のONNXモデル、character.yamlの
+  enunu指定、.onnxだけの構成でもENUNUとして認識し、空のoto.iniが
+  あっても取り込めるようにした
 
 ### v1.4.0-beta.2
 

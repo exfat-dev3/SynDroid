@@ -104,23 +104,32 @@ public class Singers {
                 }
             } finally { out.close(); in.close(); }
             Enunu.Info enunuInfo = null;
-            try { enunuInfo = Enunu.inspectZip(tmp); } catch (Exception ignored) {}
-            String name; int count;
-            try {
-                Voicebank vb = Voicebank.loadZip(tmp); // 解析のみ（WAVは読まない）
-                name = vb.name;
-                count = vb.aliasCount();
-                vb.close();
-            } catch (IOException e) {
-                // oto.iniが無いENUNU音源でも、enuconfigがあれば取り込む
-                if (enunuInfo == null || !enunuInfo.enunu) throw e;
-                name = enunuInfo.name.isEmpty() ? "ENUNU Singer" : enunuInfo.name;
-                count = 0;
-            }
+            Exception inspectError = null;
+            try { enunuInfo = Enunu.inspectZip(tmp); }
+            catch (Exception e) { inspectError = e; }
             boolean isEnunu = enunuInfo != null && enunuInfo.enunu;
-            if (isEnunu && enunuInfo.name != null && !enunuInfo.name.isEmpty()
-                    && (name == null || name.isEmpty()))
-                name = enunuInfo.name;
+            String name; int count;
+            if (isEnunu) {
+                // ENUNU判定を優先: 空のoto.ini等があってもUTAU経路に落とさない
+                name = enunuInfo.name == null || enunuInfo.name.isEmpty()
+                    ? "ENUNU Singer" : enunuInfo.name;
+                count = 0;
+            } else {
+                try {
+                    Voicebank vb = Voicebank.loadZip(tmp); // 解析のみ（WAVは読まない）
+                    name = vb.name;
+                    count = vb.aliasCount();
+                    vb.close();
+                } catch (IOException e) {
+                    String hint = "。ENUNU音源の場合は、ZIP内に enuconfig.yaml"
+                        + " か ONNXモデル（.onnx）が入っているか確認してください"
+                        + " / For ENUNU voicebanks, make sure the ZIP contains"
+                        + " enuconfig.yaml or ONNX models (.onnx)";
+                    if (inspectError != null)
+                        hint += "（ENUNU判定エラー: " + inspectError.getMessage() + "）";
+                    throw new IOException(e.getMessage() + hint);
+                }
+            }
             StringBuilder hex = new StringBuilder();
             byte[] digest = md.digest();
             for (int i = 0; i < 8; i++) hex.append(String.format("%02x", digest[i] & 0xFF));

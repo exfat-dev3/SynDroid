@@ -30,14 +30,16 @@ public class Enunu {
         public boolean enunu;
         public String configPath = "";
         public String modelType = "";
+        /** ZIP内の .onnx ファイル数。 */
+        public int onnxCount = 0;
 
         /** 表示用要約。en=true で英語。 */
         public String summary(boolean en) {
             String n = name == null || name.isEmpty()
                 ? (en ? "(unnamed)" : "（名前なし）") : name;
             if (!enunu) {
-                return en ? n + " - not an ENUNU voicebank (no enuconfig.yaml)"
-                          : n + " - ENUNU形式ではありません（enuconfig.yaml なし）";
+                return en ? n + " - not an ENUNU voicebank (no enuconfig / ONNX model)"
+                          : n + " - ENUNU形式ではありません（enuconfig・ONNXモデルなし）";
             }
             StringBuilder sb = new StringBuilder();
             sb.append(n).append(en ? " - ENUNU voicebank" : " - ENUNU音源");
@@ -68,8 +70,9 @@ public class Enunu {
 
     /**
      * ZIPを見て ENUNU形式かどうかと音源名・モデル種別を返す。
-     * enuconfig.yaml / enuconfig.yml（大文字小文字無視、サブフォルダ可）が
-     * あれば enunu=true。名前は enuconfig の name:/model_name:/singer: 等、
+     * enuconfig.yaml/yml・.onnxモデル・character.yamlのenunu指定・
+     * config.yamlのモデル参照（いずれもサブフォルダ可）のどれかがあれば
+     * enunu=true。名前は設定の name:/model_name:/singer: 等、
      * 無ければ character.yaml の name: をフォールバックにする。
      * enuconfig が無くても例外にせず enunu=false で返す。
      * ZIPとして壊れている場合のみ IOException。
@@ -101,6 +104,20 @@ public class Enunu {
                 mf.configText = decodeText(z.read(config, MAX_CONFIG_BYTES));
             }
             Map<String, String> fileToKey = modelFileKeys(mf.configText);
+            // config.yaml / character.yaml 等、他のYAMLがモデルを参照していれば拾う
+            for (SjisZip.Entry e : z.entries) {
+                if (e.isDirectory()) continue;
+                String b = baseName(e.name).toLowerCase(Locale.ROOT);
+                if (!b.endsWith(".yaml") && !b.endsWith(".yml")) continue;
+                String t = readTextEntry(z, e);
+                if (t.toLowerCase(Locale.ROOT).contains(".onnx")) {
+                    for (Map.Entry<String, String> kv
+                            : modelFileKeys(t).entrySet())
+                        if (!fileToKey.containsKey(kv.getKey()))
+                            fileToKey.put(kv.getKey(), kv.getValue());
+                    if (mf.configText.isEmpty()) mf.configText = t;
+                }
+            }
 
             long total = 0;
             for (SjisZip.Entry e : z.entries) {
@@ -121,6 +138,14 @@ public class Enunu {
                 }
                 String key = fileToKey.get(base.toLowerCase(Locale.ROOT));
                 if (key == null || key.isEmpty()) {
+                    // パス名からの推定: model/acoustic.onnx, duration/model.onnx 等
+                    String path = e.name.replace('\\', '/')
+                                        .toLowerCase(Locale.ROOT);
+                    if (path.contains("duration")) key = "duration";
+                    else if (path.contains("timelag")) key = "timelag";
+                    else if (path.contains("acoustic")) key = "acoustic";
+                }
+                if (key == null || key.isEmpty()) {
                     key = base.substring(0, base.length() - ".onnx".length())
                               .toLowerCase(Locale.ROOT);
                 }
@@ -137,31 +162,93 @@ public class Enunu {
 
     private static Info inspect(SjisZip z) throws IOException {
         Info info = new Info();
-        SjisZip.Entry config = findConfig(z);
+        for (SjisZip.Entry e : z.entries) {
+            if (!e.isDirectory()
+                    && baseName(e.name).toLowerCase(Locale.ROOT)
+                           .endsWith(".onnx"))
+                info.onnxCount++;
+        }
+        SjisZip.Entry enu = findEntry(z, "enuconfig.yaml", "enuconfig.yml");
+        SjisZip.Entry ch = findEntry(z, "character.yaml", "character.yml");
+        String chText = ch == null ? "" : readTextEntry(z, ch);
+        boolean chEnunu = chText.toLowerCase(Locale.ROOT).contains("enunu");
+        SjisZip.Entry cfg = findModelConfig(z);
+        // ENUNU判定: enuconfig / .onnxモデル / character.yamlのenunu指定 /
+        // config.yamlのモデル参照 のどれかでENUNUとして扱う（oto.iniより優先）
+        info.enunu = enu != null || info.onnxCount > 0 || chEnunu || cfg != null;
+        SjisZip.Entry config = enu != null ? enu : (cfg != null ? cfg
+                                 : (chEnunu ? ch : null));
         if (config != null) {
-            info.enunu = true;
             info.configPath = config.name;
-            String text = decodeText(z.read(config, MAX_CONFIG_BYTES));
+            String text = readTextEntry(z, config);
             Map<String, String> kv = parseSimpleYaml(text);
             info.name = firstOf(kv, "name", "model_name", "singer",
                                 "singer_name", "voicebank", "character");
             info.modelType = firstOf(kv, "model_type", "modeltype",
                                      "wav_synthesizer", "extensions", "type");
         }
-        if (info.name.isEmpty()) {
-            // character.yaml の name をフォールバックに
-            SjisZip.Entry ch = findEntry(z, "character.yaml", "character.yml");
-            if (ch != null) {
-                Map<String, String> kv = parseSimpleYaml(
-                    decodeText(z.read(ch, MAX_CONFIG_BYTES)));
-                info.name = firstOf(kv, "name", "singer", "singer_name");
+        if (info.name.isEmpty() && ch != null) {
+            Map<String, String> kv = parseSimpleYaml(chText);
+            info.name = firstOf(kv, "name", "singer", "singer_name");
+        }
+        if (info.name.isEmpty() && info.enunu) {
+            // 設定やモデルの親フォルダ名を音源名に
+            String path = !info.configPath.isEmpty() ? info.configPath : "";
+            if (path.isEmpty()) {
+                for (SjisZip.Entry e : z.entries) {
+                    if (!e.isDirectory() && baseName(e.name)
+                            .toLowerCase(Locale.ROOT).endsWith(".onnx")) {
+                        path = e.name; break;
+                    }
+                }
             }
+            String p = path.replace('\\', '/');
+            int slash = p.indexOf('/');
+            if (slash > 0) info.name = p.substring(0, slash);
         }
         return info;
     }
 
+    /** 設定エントリの本文を読む。読めなければ空文字（判定を落とさない）。 */
+    static String readTextEntry(SjisZip z, SjisZip.Entry e) {
+        try {
+            return decodeText(z.read(e, MAX_CONFIG_BYTES));
+        } catch (Exception ex) {
+            return "";
+        }
+    }
+
+    /**
+     * config.yaml / config.yml のうち、本文が .onnx や enunu に
+     * 言及しているものをENUNU設定として返す（無ければ null）。
+     */
+    private static SjisZip.Entry findModelConfig(SjisZip z) {
+        SjisZip.Entry best = null;
+        for (SjisZip.Entry e : z.entries) {
+            if (e.isDirectory()) continue;
+            String base = baseName(e.name).toLowerCase(Locale.ROOT);
+            if (!base.equals("config.yaml") && !base.equals("config.yml"))
+                continue;
+            String t = readTextEntry(z, e).toLowerCase(Locale.ROOT);
+            if (t.contains(".onnx") || t.contains("enunu")
+                    || t.contains("acoustic") || t.contains("duration_model")) {
+                if (best == null || e.name.length() < best.name.length())
+                    best = e;
+            }
+        }
+        return best;
+    }
+
     private static SjisZip.Entry findConfig(SjisZip z) {
-        return findEntry(z, "enuconfig.yaml", "enuconfig.yml");
+        SjisZip.Entry enu = findEntry(z, "enuconfig.yaml", "enuconfig.yml");
+        if (enu != null) return enu;
+        SjisZip.Entry cfg = findModelConfig(z);
+        if (cfg != null) return cfg;
+        SjisZip.Entry ch = findEntry(z, "character.yaml", "character.yml");
+        if (ch != null && readTextEntry(z, ch)
+                .toLowerCase(Locale.ROOT).contains("enunu"))
+            return ch;
+        return null;
     }
 
     /** ベース名が候補のどれかと一致（大文字小文字無視）する最初のエントリ。 */

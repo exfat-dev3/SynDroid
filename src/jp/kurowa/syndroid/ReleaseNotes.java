@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 27;
-    public static final String VERSION_NAME = "1.4.0-beta.2";
+    public static final int VERSION_CODE = 28;
+    public static final String VERSION_NAME = "1.4.0-beta.3";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("1.4.0-beta.3",
+            "・ENUNU音源ZIPの読み込み修正: サブフォルダ内の enuconfig.yaml / config.yaml / modelフォルダ内のONNXモデル、character.yamlのenunu指定、.onnxだけの構成でもENUNUとして認識するよう判定を広げ、空のoto.iniがあってもUTAU経路に落ちないようにした（「oto.iniにエイリアスがありません」で失敗していた問題）。失敗時の案内文も改善",
+            "\u2022 Fixed ENUNU voicebank ZIP import: detection now covers enuconfig.yaml / config.yaml in subfolders, ONNX models under model/, enunu entries in character.yaml, and ONNX-only packages, and ENUNU detection wins over an empty oto.ini (previously failed with 'no aliases in oto.ini'). Clearer error guidance too"));
         list.add(new Entry("1.4.0-beta.2",
             "・編集支援: ハーモニー自動生成（3度/5度上下等、再生・書き出しにミックス／複製プロジェクトへ適用）、アルペジオ生成、リズムパターン（8分/16分分割・シャッフル・三連符スナップ）、フレーズ検出と色分け、歌詞変換（漢字→ひらがな内蔵辞書・英語→カタカナ近似・カタカナ→ひらがな）、ブレス位置自動提案、語尾処理プリセット\n・再生・音: 伴奏トラック読み込み（WAV/MP3、音量・オフセット調整、再生/書き出しにミックス）、簡易ミキサー（ボーカル/伴奏/ガイド/メトロノーム/ハーモニー）、マスタリング（コンプレッサー/リミッター/ディエッサー簡易）、ステム書き出し（ボーカルのみ/伴奏のみ）、スペクトラム/波形表示\n・音源・エンジン: シンガーライブラリ強化（検索・お気に入り・使用履歴・容量表示・削除・音源ごとの推奨フラグ保存）、LineUnU強化（双方向GRU/LSTM/RNN・Resize対応、推論キャッシュ、進捗表示）、エンジン比較試聴（LiSyn/TSURU）\n・プロジェクト: プロジェクト一覧（ミニピアノロール・更新日時・複製/削除）、自動バックアップ世代管理（復元/共有/削除）、USTX読み込み、プロジェクト情報（作者/ジャンル/コメント）\n・UI・その他: 片手操作モード、アクセントカラー選択、ダークテーマ調整、ノート長さプリセット、スワイプでタブ切替、ホーム画面ショートカット（新規/サンプル曲）、練習モード（速度を徐々に上げる区間リピート）、音程トレーニング（マイク音程表示）、詳細統計（音域・フレーズ・制作時間等）",
             "\u2022 Editing: auto harmony (thirds/fifths etc., mixed into playback/export or applied to a duplicated project), arpeggio generation, rhythm patterns (8th/16th split, shuffle, triplet snap), phrase detection and coloring, lyric conversion (kanji to hiragana with a built-in dictionary, English to katakana approximation, katakana to hiragana), breath position suggestions, ending presets\n\u2022 Playback/audio: accompaniment track loading (WAV/MP3, volume/offset, mixed into playback/export), simple mixer (vocal/accompaniment/guide/metronome/harmony), mastering (compressor/limiter/simple de-esser), stem export (vocal only/accompaniment only), spectrum/waveform view\n\u2022 Singers/engines: stronger singer library (search, favorites, usage history, size, delete, per-singer recommended flags), LineUnU improvements (bidirectional GRU/LSTM/RNN, Resize, inference cache, progress), engine comparison listening (LiSyn/TSURU)\n\u2022 Projects: project list (mini piano roll, updated date, duplicate/delete), auto-backup generation management (restore/share/delete), USTX import, project info (author/genre/comment)\n\u2022 UI/other: one-hand mode, accent color selection, dark theme polish, note length presets, swipe tab switching, home-screen shortcuts (new/sample song), practice mode (section repeat with gradually increasing speed), pitch training (microphone pitch display), detailed statistics (range, phrases, editing time)"));

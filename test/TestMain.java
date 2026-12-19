@@ -1476,20 +1476,21 @@ public class TestMain {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
             // v1.3.7 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 14 && notes.get(0).version.equals("1.4.0-beta.2")
-                && notes.get(1).version.equals("1.4.0-beta.1")
-                && notes.get(2).version.equals("1.3.7")
-                && notes.get(3).version.equals("1.3.6")
-                && notes.get(4).version.equals("1.3.5")
-                && notes.get(5).version.equals("1.3.4")
-                && notes.get(6).version.equals("1.3.3")
-                && notes.get(7).version.equals("1.3.2")
-                && notes.get(8).version.equals("1.3.1")
-                && notes.get(9).version.equals("1.3")
-                && notes.get(10).version.equals("1.2.1")
-                && notes.get(11).version.equals("1.2")
-                && notes.get(12).version.equals("1.1-pre")
-                && notes.get(13).version.equals("1.0")
+                notes.size() == 15 && notes.get(0).version.equals("1.4.0-beta.3")
+                && notes.get(1).version.equals("1.4.0-beta.2")
+                && notes.get(2).version.equals("1.4.0-beta.1")
+                && notes.get(3).version.equals("1.3.7")
+                && notes.get(4).version.equals("1.3.6")
+                && notes.get(5).version.equals("1.3.5")
+                && notes.get(6).version.equals("1.3.4")
+                && notes.get(7).version.equals("1.3.3")
+                && notes.get(8).version.equals("1.3.2")
+                && notes.get(9).version.equals("1.3.1")
+                && notes.get(10).version.equals("1.3")
+                && notes.get(11).version.equals("1.2.1")
+                && notes.get(12).version.equals("1.2")
+                && notes.get(13).version.equals("1.1-pre")
+                && notes.get(14).version.equals("1.0")
                 && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
                 && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty()
                 && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty()
@@ -1497,9 +1498,9 @@ public class TestMain {
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("1.4.0-beta.2")
-                && ReleaseNotes.VERSION_CODE == 27
-                && ReleaseNotes.text(false).contains("v1.4.0-beta.2")
+                && ReleaseNotes.VERSION_NAME.equals("1.4.0-beta.3")
+                && ReleaseNotes.VERSION_CODE == 28
+                && ReleaseNotes.text(false).contains("v1.4.0-beta.3")
                 && ReleaseNotes.text(false).contains("v1.3.5")
                 && ReleaseNotes.text(false).contains("v1.3.4")
                 && ReleaseNotes.text(false).contains("v1.3.3")
@@ -1871,6 +1872,75 @@ public class TestMain {
                     wav.length, r);
                 check("lineunu-synth", wav.length > FaveEngine.SR / 2
                     && r > 0.001 && r < 1.0, "rms=" + r);
+                zipFile.delete();
+            }
+            // ENUNU: サブフォルダ構成＋空oto.ini＋config.yaml形式でも認識・合成
+            {
+                int inDim = 16, mgc = 40, outDim = mgc + 3;
+                float[] bias = new float[outDim];
+                bias[mgc] = 5.57f; bias[mgc + 1] = 1f;
+                byte[] acoustic = synthGemmModel(inDim, outDim, bias);
+                float[] durBias = new float[1]; durBias[0] = 20f;
+                byte[] duration = synthGemmModel(inDim, 1, durBias);
+                File zipFile = File.createTempFile("enunu-sub", ".zip");
+                java.util.zip.ZipOutputStream zos =
+                    new java.util.zip.ZipOutputStream(
+                        new FileOutputStream(zipFile));
+                zos.putNextEntry(new java.util.zip.ZipEntry(
+                    "MySinger/character.yaml"));
+                zos.write(("name: SubFolderSinger\n"
+                    + "extensions:\n  enunu:\n    config: config.yaml\n")
+                    .getBytes("UTF-8"));
+                zos.closeEntry();
+                zos.putNextEntry(new java.util.zip.ZipEntry(
+                    "MySinger/config.yaml"));
+                zos.write(("duration_model: model/duration.onnx\n"
+                    + "acoustic_model: model/acoustic.onnx\n")
+                    .getBytes("UTF-8"));
+                zos.closeEntry();
+                zos.putNextEntry(new java.util.zip.ZipEntry(
+                    "MySinger/oto.ini"));
+                zos.write(new byte[0]); zos.closeEntry();
+                zos.putNextEntry(new java.util.zip.ZipEntry(
+                    "MySinger/model/duration.onnx"));
+                zos.write(duration); zos.closeEntry();
+                zos.putNextEntry(new java.util.zip.ZipEntry(
+                    "MySinger/model/acoustic.onnx"));
+                zos.write(acoustic); zos.closeEntry();
+                zos.close();
+                Enunu.Info info = Enunu.inspectZip(zipFile);
+                check("enunu-subfolder-inspect", info.enunu
+                    && "SubFolderSinger".equals(info.name)
+                    && info.onnxCount == 2, info.summary(false));
+                Enunu.ModelFiles mf = Enunu.loadModels(zipFile);
+                check("enunu-subfolder-models",
+                    mf.onnx.containsKey("duration")
+                    && mf.onnx.containsKey("acoustic"),
+                    mf.onnx.keySet().toString());
+                LineUnu.Engine engine = LineUnu.load(zipFile);
+                double[] wav = LineUnu.synthesize(
+                    engine, Beta.sampleSong(false));
+                check("enunu-subfolder-synth", engine.ready()
+                    && engine.durationModel != null
+                    && wav.length > FaveEngine.SR / 2 && rms(wav) > 0.001,
+                    "rms=" + rms(wav));
+                zipFile.delete();
+            }
+            // ENUNU: .onnxだけ（設定なし）でもENUNU判定
+            {
+                float[] bias = new float[43];
+                bias[40] = 5.57f; bias[41] = 1f;
+                File zipFile = File.createTempFile("enunu-onnx", ".zip");
+                java.util.zip.ZipOutputStream zos =
+                    new java.util.zip.ZipOutputStream(
+                        new FileOutputStream(zipFile));
+                zos.putNextEntry(new java.util.zip.ZipEntry(
+                    "Singer/model/acoustic.onnx"));
+                zos.write(synthGemmModel(16, 43, bias)); zos.closeEntry();
+                zos.close();
+                Enunu.Info info = Enunu.inspectZip(zipFile);
+                check("enunu-onnx-only", info.enunu
+                    && "Singer".equals(info.name), info.summary(false));
                 zipFile.delete();
             }
         }
