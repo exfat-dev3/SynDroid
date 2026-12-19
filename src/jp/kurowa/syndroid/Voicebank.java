@@ -359,4 +359,26 @@ public class Voicebank {
         }
         return bb.array();
     }
+
+    /** ステレオWAV（16bit PCM） */
+    public static byte[] encodeWavStereo(double[] left, double[] right) {
+        int frames = Math.min(left.length, right.length);
+        ByteBuffer bb = ByteBuffer.allocate(44 + frames * 4)
+            .order(ByteOrder.LITTLE_ENDIAN);
+        bb.put("RIFF".getBytes(Charset.forName("US-ASCII")));
+        bb.putInt(36 + frames * 4);
+        bb.put("WAVEfmt ".getBytes(Charset.forName("US-ASCII")));
+        bb.putInt(16); bb.putShort((short)1); bb.putShort((short)2);
+        bb.putInt(FaveEngine.SR); bb.putInt(FaveEngine.SR * 4);
+        bb.putShort((short)4); bb.putShort((short)16);
+        bb.put("data".getBytes(Charset.forName("US-ASCII")));
+        bb.putInt(frames * 4);
+        for (int i = 0; i < frames; i++) {
+            bb.putShort((short)Math.round(
+                Math.max(-1, Math.min(1, left[i])) * 32767));
+            bb.putShort((short)Math.round(
+                Math.max(-1, Math.min(1, right[i])) * 32767));
+        }
+        return bb.array();
+    }
 }

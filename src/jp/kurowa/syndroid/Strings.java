@@ -79,6 +79,9 @@ public class Strings {
     public static String restoreAutosave, discardAutosave, autosaveRestored,
         transpose, transposeSemis, transposeOutOfRange, transposeNoNotes,
         snapSetting, snapNone;
+    // MIDI/メトロノーム/再生速度/複製 (v1.3)
+    public static String exportMidi, importMidi, metronome, playSpeed,
+        duplicateSave, projectDuplicated;
     public static String randomGenerated(int n) {
         return en ? "Generated " + n + " random note(s)"
                   : "ランダムノートを" + n + "個生成しました";
@@ -119,6 +122,17 @@ public class Strings {
     }
     public static String ustExported() {
         return en ? "UST exported" : "USTを書き出しました";
+    }
+    public static String midiImported(int n) {
+        return en ? "MIDI imported (" + n + " notes)"
+                  : "MIDIを読み込みました（" + n + "ノート）";
+    }
+    public static String midiExported() {
+        return en ? "MIDI exported" : "MIDIを書き出しました";
+    }
+    public static String midiImportFail(String msg) {
+        return en ? "Failed to import MIDI: " + msg
+                  : "MIDIを読み込めません: " + msg;
     }
     public static String recProgress(int done, int total) {
         return en ? "Recorded " + done + " / " + total
@@ -341,6 +355,10 @@ public class Strings {
             deleteSelNotes = "選択ノートを削除";
             singerMaker = "シンガーメーカーβ";
             exportUst = "UST書き出し"; importUst = "UST読み込み";
+            exportMidi = "MIDI書き出し"; importMidi = "MIDI読み込み";
+            metronome = "メトロノーム"; playSpeed = "再生速度";
+            duplicateSave = "複製して保存…";
+            projectDuplicated = "複製を保存しました";
             record = "録音"; stopRec = "停止"; playRec = "試聴";
             rerecord = "録り直し"; finishSinger = "このまま完成";
             exportSingerZip = "ZIP書き出し";
@@ -502,6 +520,10 @@ public class Strings {
             deleteSelNotes = "Delete Selected Notes";
             singerMaker = "Singer Maker β";
             exportUst = "Export UST"; importUst = "Import UST";
+            exportMidi = "Export MIDI"; importMidi = "Import MIDI";
+            metronome = "Metronome"; playSpeed = "Playback Speed";
+            duplicateSave = "Save a Copy…";
+            projectDuplicated = "Copy saved";
             record = "Record"; stopRec = "Stop"; playRec = "Play";
             rerecord = "Re-record"; finishSinger = "Finish as-is";
             exportSingerZip = "Export ZIP";

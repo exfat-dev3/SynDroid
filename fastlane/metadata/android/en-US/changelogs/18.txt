@@ -1,0 +1,1 @@
+OpenUtau-style UI (default), Omakase auto-tune, and 50 new features (MIDI import/export, metronome, playback speed, editing tools, FX, themes, templates, shortcuts and more).

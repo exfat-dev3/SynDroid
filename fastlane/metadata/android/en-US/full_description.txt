@@ -1,0 +1,13 @@
+SynDroid is an Android singing synthesizer that sings with UTAU voicebanks. Place notes on the piano roll, enter hiragana lyrics, and it sings. A built-in formant voice lets it make sound even without a voicebank.
+
+Features:
+* Two engines: LiSyn (Fave, default) and TSURU (WORLD-style), plus parameter-based engine files (.sde)
+* UTAU voicebank ZIP loading (single-sound and VCV, Shift_JIS file names, multi-pitch folders merged), with lazy loading so large voicebanks do not run out of memory
+* Piano-roll editing: pinch zoom, pitch bend, vibrato, portamento, envelopes, selection / pitch-pen / eraser tools, undo/redo, transpose, snap settings
+* UST import/export, project files (.sdp), recent projects, autosave and restore
+* Singer Maker (beta): record your own UTAU voicebank with the microphone (automatic oto.ini generation)
+* Fully offline, no ads, no tracking, no native code, APK about 300 KB
+
+The microphone permission is only requested when recording in Singer Maker; everything else works without any permission. Recordings stay on the device.
+
+No UTAU voicebank is bundled. Load your own voicebank ZIP and follow its license terms.

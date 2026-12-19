@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 17;
-    public static final String VERSION_NAME = "1.2.1";
+    public static final int VERSION_CODE = 18;
+    public static final String VERSION_NAME = "1.3";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("1.3",
+            "・OpenUtau風UI（デフォルト）: トラックヘッダー（M/S・音量）＋パート帯、ピンク鍵盤、右ノートプロパティパネル、表現レーン切替（DYN/PITD/VEL）。Androidネイティブ部品構成。設定のテーマで従来UI（紫）・ダーク・システム追従にも切替可\n・おまかせ自動調整: ツールメニュー「おまかせ…」。単独音変換・母音結合・を→お・母音音量・ピッチ点・子音速度130・語尾ノート・ビブラート等をカテゴリ別に設定して一括適用（Undo 1回分、Reset付き）\n・新機能50個: [ファイル] MIDI書き出し/読み込み、プロジェクト複製 [編集] 全選択・選択反転・ノート分割/結合・クオンタイズ・ヒューマナイズ・レガート・スタッカート・時間反転・音程ミラー・オクターブ上下・スケールスナップ・小節コピー/削除・空小節挿入 [歌詞] 検索置換・一括クリア・母音変換・休符挿入 [再生/音] ループ範囲・カウントイン・書き出しフェード・WAV正規化・リバーブ・エコー・コーラス・EQ・パン・マスターボリューム・全体gフラグ・息継ぎマーカー、メトロノーム・再生速度0.5〜1.5x [表示] テーマ・ノート色・小節番号/音名表示切替・歌詞文字サイズ・横画面固定・画面常時点灯・ズームリセット・全体フィット・再生ヘッド中央固定 [プロジェクト] 統計・自動バックアップ世代・テンプレート保存/読み込み・キーボードショートカット",
+            "• OpenUtau-style UI (default): track header (M/S, volume) + parts strip, pink keyboard, right note-property panel, expression lanes (DYN/PITD/VEL), built from native Android widgets. Legacy purple / dark / follow-system themes in Settings\n• Omakase auto-tune: CV conversion, vowel smoothing, wo->o, per-vowel volume, pitch points, velocity 130, ending notes, vibrato and more, applied at once (one Undo step, with Reset)\n• 50 new features: MIDI export/import, duplicate project, select all/invert, split/join, quantize, humanize, legato, staccato, reverse time, pitch mirror, octave up/down, scale snap, copy/delete/insert bar, lyric find-replace/clear/vowel-only, insert rest, loop range, count-in, export fade, normalize, reverb, echo, chorus, EQ, pan, master volume, global g flag, breath markers, metronome, playback speed, themes, note colors, bar-number/note-name toggles, lyric text size, landscape lock, keep screen on, zoom reset, fit all, center playhead, statistics, backup generations, templates, keyboard shortcuts"));
         list.add(new Entry("1.2.1",
             "・連続音（VCV）で前の母音が二重に聞こえる不具合を修正: クロスフェードをUTAU標準のオーバーラップ点〜先行発声点にし、それより前の前母音部は鳴らさないようにした（単独音の接続も同様に自然化）",
             "• Fixed doubled previous vowel with VCV voicebanks: the crossfade now runs from the overlap point to the preutterance point (UTAU standard) and the previous-vowel head before it is silent"));

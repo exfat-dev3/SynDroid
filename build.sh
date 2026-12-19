@@ -11,6 +11,9 @@
 #   KEY_ALIAS        key alias (default: syndroid, or androiddebugkey
 #                    for the auto-generated debug keystore)
 #   KEY_PASS         key password (default: same as KEYSTORE_PASS)
+#   UNSIGNED         if set to 1, skip signing and output the zipaligned
+#                    unsigned APK as syndroid.apk (for F-Droid, which
+#                    signs with its own key)
 #   SYNDROID_TOOLCHAIN
 #                    optional local toolchain dir containing
 #                    jdk-*/ and sdk/ (used only if the above are unset)
@@ -55,6 +58,13 @@ python3 -c "import zipfile; z=zipfile.ZipFile('build/syndroid.apk','a'); z.write
 "$BT/zipalign" -f 4 build/syndroid.apk build/aligned.apk
 
 # --- Signing ---
+if [ "${UNSIGNED:-}" = "1" ]; then
+  cp build/aligned.apk syndroid.apk
+  echo "note: unsigned APK (UNSIGNED=1); sign it externally (e.g. F-Droid)"
+  "$BT/aapt2" dump badging syndroid.apk | head -6
+  ls -lh syndroid.apk
+  exit 0
+fi
 KS="${KEYSTORE:-}"
 KS_PASS="${KEYSTORE_PASS:-android}"
 KEY_PASS="${KEY_PASS:-$KS_PASS}"

@@ -1106,24 +1106,277 @@ public class TestMain {
                 new Random(1)).isEmpty(), "");
         }
 
+        // MIDI書き出し/読み込み
+        {
+            Sdp.ProjectData mp = new Sdp.ProjectData();
+            mp.name = "midi-test"; mp.bpm = 140; mp.beatsPerBar = 3;
+            String[] lyrics = {"か", "え", "る", "よ"};
+            int[] midis = {60, 62, 64, 67};
+            for (int i = 0; i < 4; i++) {
+                Sdp.NoteData nd = new Sdp.NoteData();
+                nd.beat = i * 1.0; nd.len = i == 3 ? 2 : 1;
+                nd.midi = midis[i]; nd.lyric = lyrics[i];
+                mp.notes.add(nd);
+            }
+            byte[] midiBytes = Midi.export(mp);
+            check("midi-looks", Midi.looksLikeMidi(midiBytes)
+                && !Midi.looksLikeMidi(new byte[]{1, 2, 3}), "");
+            Sdp.ProjectData midiBack = Midi.parse(midiBytes, "rt");
+            boolean notesOk = midiBack.notes.size() == 4;
+            for (int i = 0; i < 4 && notesOk; i++) {
+                Sdp.NoteData nd = midiBack.notes.get(i);
+                notesOk = nd.midi == midis[i] && nd.lyric.equals(lyrics[i])
+                    && Math.abs(nd.beat - i) < 0.01
+                    && Math.abs(nd.len - (i == 3 ? 2 : 1)) < 0.01;
+            }
+            check("midi-roundtrip", notesOk
+                && Math.abs(midiBack.bpm - 140) < 0.5
+                && midiBack.beatsPerBar == 3,
+                "notes=" + midiBack.notes.size() + " bpm=" + midiBack.bpm
+                + " bar=" + midiBack.beatsPerBar);
+            // 壊れたファイルは例外で安全に弾く（クラッシュしない）
+            boolean threw = false;
+            try { Midi.parse(new byte[]{'M','T','h','d',0,0}, "x"); }
+            catch (Exception e) { threw = true; }
+            check("midi-broken-header", threw, "");
+            threw = false;
+            byte[] truncated = new byte[midiBytes.length / 2];
+            System.arraycopy(midiBytes, 0, truncated, 0, truncated.length);
+            try { Midi.parse(truncated, "x"); }
+            catch (Exception e) { threw = true; }
+            check("midi-broken-truncated", threw, "");
+            threw = false;
+            try { Midi.parse("not midi".getBytes("UTF-8"), "x"); }
+            catch (Exception e) { threw = true; }
+            check("midi-broken-garbage", threw, "");
+            // 和音・重なりは単旋律化（同時開始は最高音、重なりは切り詰め）
+            Sdp.ProjectData chord = new Sdp.ProjectData();
+            chord.bpm = 120;
+            int[][] spec = {{0, 60}, {0, 64}, {0, 67}, {2, 62}};
+            for (int[] sp : spec) {
+                Sdp.NoteData nd = new Sdp.NoteData();
+                nd.beat = sp[0]; nd.len = 4; nd.midi = sp[1];
+                nd.lyric = "";
+                chord.notes.add(nd);
+            }
+            Sdp.ProjectData mono = Midi.parse(Midi.export(chord), "mono");
+            check("midi-monophonic", mono.notes.size() == 2
+                && mono.notes.get(0).midi == 67
+                && Math.abs(mono.notes.get(0).len - 2) < 0.01
+                && mono.notes.get(1).midi == 62
+                && mono.notes.get(0).lyric.equals(Midi.DEFAULT_LYRIC),
+                "notes=" + mono.notes.size());
+        }
+
+        // 再生速度・メトロノーム
+        {
+            check("speed-normalize",
+                Playback.normalizeSpeed(0.5) == 0.5
+                && Playback.normalizeSpeed(0.8) == 0.75
+                && Playback.normalizeSpeed(1.4) == 1.5
+                && Playback.normalizeSpeed(0) == 1.0
+                && Playback.normalizeSpeed(Double.NaN) == 1.0
+                && Playback.speedLabel(1.0).equals("1.0x")
+                && Playback.speedLabel(0.75).equals("0.75x"), "");
+            double[] mix = new double[FaveEngine.SR * 2];
+            Playback.addMetronomeClicks(mix, FaveEngine.SR, 120, 4, 4);
+            double atBeat0 = 0, atBeat1 = 0, between = 0;
+            for (int i = 0; i < 1000; i++) {
+                atBeat0 = Math.max(atBeat0, Math.abs(mix[i]));
+                atBeat1 = Math.max(atBeat1,
+                    Math.abs(mix[FaveEngine.SR / 2 + i]));
+                between = Math.max(between,
+                    Math.abs(mix[FaveEngine.SR / 4 + i]));
+            }
+            check("metronome-clicks", atBeat0 > 0.2 && atBeat1 > 0.1
+                && atBeat0 > atBeat1 && between < 0.001,
+                "accent=" + atBeat0 + " beat=" + atBeat1
+                + " between=" + between);
+        }
+
+        // v1.3 神機能（NoteOps）
+        {
+            java.util.function.Supplier<List<Sdp.NoteData>> mk = () -> {
+                List<Sdp.NoteData> list = new ArrayList<Sdp.NoteData>();
+                String[] ly = {"か", "え", "る", "を"};
+                int[] mi = {60, 62, 64, 65};
+                for (int i = 0; i < 4; i++) {
+                    Sdp.NoteData nd = new Sdp.NoteData();
+                    nd.beat = i; nd.len = 1; nd.midi = mi[i]; nd.lyric = ly[i];
+                    list.add(nd);
+                }
+                return list;
+            };
+            List<Sdp.NoteData> d1 = mk.get();
+            check("ops-split", NoteOps.split(d1, null) == 4
+                && d1.size() == 8 && d1.get(0).len == 0.5
+                && d1.get(1).beat == 0.5, "size=" + d1.size());
+            List<Sdp.NoteData> d2 = mk.get();
+            d2.get(1).midi = 60; d2.get(1).lyric = "か";
+            check("ops-join", NoteOps.join(d2) == 1 && d2.size() == 3
+                && d2.get(0).len == 2, "size=" + d2.size());
+            List<Sdp.NoteData> d3 = mk.get();
+            d3.get(0).beat = 0.13; d3.get(1).beat = 1.3;
+            NoteOps.quantize(d3, null, 0.25);
+            check("ops-quantize", d3.get(0).beat == 0.25
+                || d3.get(0).beat == 0, "beat=" + d3.get(0).beat);
+            List<Sdp.NoteData> d4 = mk.get();
+            d4.get(0).len = 0.5;
+            check("ops-legato", NoteOps.legato(d4, null) >= 1
+                && d4.get(0).len == 1, "len=" + d4.get(0).len);
+            List<Sdp.NoteData> d5 = mk.get();
+            NoteOps.staccato(d5, null);
+            check("ops-staccato", d5.get(0).len == 0.5, "");
+            List<Sdp.NoteData> d6 = mk.get();
+            NoteOps.reverseTime(d6, null);
+            boolean revOk = true;
+            for (int i = 1; i < d6.size(); i++)
+                if (d6.get(i).beat < d6.get(i - 1).beat + d6.get(i - 1).len - 1e-9)
+                    revOk = false;
+            check("ops-reverse", revOk && d6.size() == 4, "");
+            List<Sdp.NoteData> d7 = mk.get();
+            int beforeMirror = d7.get(0).midi;
+            check("ops-mirror", NoteOps.mirror(d7, null) == 4
+                && d7.get(0).midi != beforeMirror, "midi=" + d7.get(0).midi);
+            List<Sdp.NoteData> d8 = mk.get();
+            check("ops-octave", NoteOps.octave(d8, null, 12) == 4
+                && d8.get(0).midi == 72
+                && NoteOps.octave(d8, null, 60) == -1, "");
+            List<Sdp.NoteData> d9 = mk.get();
+            d9.get(0).midi = 61; // C# -> C or D
+            NoteOps.scaleSnap(d9, null, 0);
+            check("ops-scale-snap", d9.get(0).midi == 60 || d9.get(0).midi == 62,
+                "midi=" + d9.get(0).midi);
+            List<Sdp.NoteData> d10 = mk.get();
+            check("ops-copy-bar", NoteOps.copyBar(d10, 0, 4) == 4
+                && d10.size() == 8 && d10.get(4).beat == 4, "size=" + d10.size());
+            List<Sdp.NoteData> d11 = mk.get();
+            check("ops-delete-bar", NoteOps.deleteBar(d11, 0, 4) == 4
+                && d11.isEmpty(), "");
+            List<Sdp.NoteData> d12 = mk.get();
+            NoteOps.insertEmptyBar(d12, 0, 4);
+            check("ops-insert-bar", d12.get(0).beat == 4, "");
+            List<Sdp.NoteData> d13 = mk.get();
+            check("ops-lyric-replace",
+                NoteOps.lyricSearchReplace(d13, "を", "お") == 1
+                && d13.get(3).lyric.equals("お"), "");
+            List<Sdp.NoteData> d14 = mk.get();
+            NoteOps.vowelOnly(d14, null);
+            check("ops-vowel-only", d14.get(0).lyric.equals("あ")
+                && d14.get(1).lyric.equals("え")
+                && d14.get(2).lyric.equals("う")
+                && d14.get(3).lyric.equals("お"),
+                d14.get(0).lyric + d14.get(1).lyric);
+            List<Sdp.NoteData> d15 = mk.get();
+            NoteOps.insertRest(d15, 2, 1);
+            check("ops-insert-rest", d15.get(2).beat == 3
+                && d15.get(0).beat == 0, "");
+            List<Sdp.NoteData> d16 = mk.get();
+            d16.get(0).flags = "g10B20";
+            NoteOps.setGlobalGFlag(d16, -5);
+            check("ops-gflag", d16.get(0).flags.equals("B20g-5")
+                && d16.get(1).flags.equals("g-5"), d16.get(0).flags);
+            NoteOps.Stats st = NoteOps.stats(mk.get());
+            check("ops-stats", st.noteCount == 4 && st.lyricKinds == 4
+                && st.minMidi == 60 && st.maxMidi == 65, "");
+            List<Sdp.NoteData> d17 = mk.get();
+            NoteOps.humanize(d17, null, new Random(1));
+            boolean humOk = true;
+            for (Sdp.NoteData nd : d17)
+                if (nd.intensity < 90 || nd.intensity > 110) humOk = false;
+            check("ops-humanize", humOk, "");
+        }
+
+        // v1.3 FX
+        {
+            double[] mono = new double[FaveEngine.SR];
+            for (int i = 0; i < mono.length; i++)
+                mono[i] = Math.sin(2 * Math.PI * 440 * i / FaveEngine.SR) * 0.5;
+            Fx.Settings fs = new Fx.Settings();
+            fs.pan = -1;
+            double[][] st = Fx.process(mono, FaveEngine.SR, fs);
+            double lPeak = 0, rPeak = 0;
+            for (int i = 0; i < mono.length; i++) {
+                lPeak = Math.max(lPeak, Math.abs(st[0][i]));
+                rPeak = Math.max(rPeak, Math.abs(st[1][i]));
+            }
+            check("fx-pan-left", lPeak > 0.3 && rPeak < 0.01,
+                "L=" + lPeak + " R=" + rPeak);
+            Fx.Settings fs2 = new Fx.Settings();
+            fs2.reverb = 0.8; fs2.echo = 0.5; fs2.chorus = 0.5;
+            fs2.normalize = true; fs2.fadeInSec = 0.1; fs2.fadeOutSec = 0.1;
+            double[][] st2 = Fx.process(mono, FaveEngine.SR, fs2);
+            double peak2 = 0;
+            for (int i = 0; i < mono.length; i++)
+                peak2 = Math.max(peak2, Math.abs(st2[0][i]));
+            check("fx-chain", peak2 > 0.5 && peak2 <= 0.98
+                && Math.abs(st2[0][0]) < 0.01, "peak=" + peak2);
+            check("lane-math",
+                Math.abs(Playback.laneValueFromY(0, 100, 150) - 150) < 0.01
+                && Math.abs(Playback.laneValueFromY(100, 100, 150)) < 0.01
+                && Math.abs(Playback.laneYFromValue(75, 100, 150) - 50) < 0.01,
+                "");
+        }
+
+        // おまかせ
+        {
+            List<Sdp.NoteData> notes = new ArrayList<Sdp.NoteData>();
+            String[] ly = {"を", "a か", "しょ", "ん"};
+            for (int i = 0; i < 4; i++) {
+                Sdp.NoteData nd = new Sdp.NoteData();
+                nd.beat = i; nd.len = i == 3 ? 2 : 1;
+                nd.midi = 60 + i; nd.lyric = ly[i];
+                nd.vibrato.on = true; nd.vibrato.depthCents = 99;
+                notes.add(nd);
+            }
+            Omakase.Settings os = new Omakase.Settings();
+            Omakase.Result res = Omakase.apply(notes, null, os, 120, null);
+            check("omakase-wo", notes.get(0).lyric.contains("お")
+                && !notes.get(0).lyric.contains("を"), notes.get(0).lyric);
+            check("omakase-head-dash", notes.get(0).lyric.startsWith("- "),
+                notes.get(0).lyric);
+            check("omakase-cv", notes.get(1).lyric.equals("か")
+                && res.suggestCvFirst, notes.get(1).lyric);
+            check("omakase-velocity-volume",
+                notes.get(0).velocity == 130
+                && notes.get(0).intensity == 95, // お = 100*0.95
+                "vel=" + notes.get(0).velocity
+                + " int=" + notes.get(0).intensity);
+            check("omakase-vibrato", notes.get(0).vibrato.on
+                && notes.get(0).vibrato.depthCents == 20
+                && notes.get(3).vibrato.depthCents == 50,
+                "d0=" + notes.get(0).vibrato.depthCents
+                + " d3=" + notes.get(3).vibrato.depthCents);
+            check("omakase-ending", res.endingAdded == 1
+                && notes.size() == 5
+                && notes.get(4).lyric.equals("a R")
+                && notes.get(4).len == 0.5,
+                "added=" + res.endingAdded + " size=" + notes.size());
+            check("omakase-portamento", notes.get(0).portamentoMs == 100,
+                "port=" + notes.get(0).portamentoMs);
+        }
+
         // リリースノートデータ
         {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
-            // v1.2.1 が先頭、v1.2 / v1.1-pre / v1.0 の項目も残る
+            // v1.3 が先頭、v1.2.1 / v1.2 / v1.1-pre / v1.0 の項目も残る
             check("release-notes-versions",
-                notes.size() == 4 && notes.get(0).version.equals("1.2.1")
-                && notes.get(1).version.equals("1.2")
-                && notes.get(2).version.equals("1.1-pre")
-                && notes.get(3).version.equals("1.0")
+                notes.size() == 5 && notes.get(0).version.equals("1.3")
+                && notes.get(1).version.equals("1.2.1")
+                && notes.get(2).version.equals("1.2")
+                && notes.get(3).version.equals("1.1-pre")
+                && notes.get(4).version.equals("1.0")
                 && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
                 && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty()
                 && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty()
-                && !notes.get(3).ja.isEmpty() && !notes.get(3).en.isEmpty(),
+                && !notes.get(3).ja.isEmpty() && !notes.get(3).en.isEmpty()
+                && !notes.get(4).ja.isEmpty() && !notes.get(4).en.isEmpty(),
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("1.2.1")
-                && ReleaseNotes.VERSION_CODE == 17
+                && ReleaseNotes.VERSION_NAME.equals("1.3")
+                && ReleaseNotes.VERSION_CODE == 18
+                && ReleaseNotes.text(false).contains("v1.3")
                 && ReleaseNotes.text(false).contains("v1.2.1")
                 && ReleaseNotes.text(false).contains("v1.2")
                 && ReleaseNotes.text(false).contains("v1.1-pre")
