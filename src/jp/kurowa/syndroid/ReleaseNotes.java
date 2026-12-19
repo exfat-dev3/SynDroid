@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 23;
-    public static final String VERSION_NAME = "1.3.5";
+    public static final int VERSION_CODE = 24;
+    public static final String VERSION_NAME = "1.3.6";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("1.3.6",
+            "・上部バーに「最初へ」「最後へ」ボタンを追加: 再生ボタンの両側から曲頭／最後のノートの終わりへワンタップで移動（ロールも追従スクロール、再生中でもシーク可）。キーボードのHome/Endキーにも対応\n・ノートプロパティはタブからダイアログ方式に戻した: 下部タブは「ノート編集 / その他」の2つになり、プロパティはノート長押し・編集行やレーンの「プロパティ」ボタンからダイアログで開く（基本＋詳細折りたたみ＋ピッチパターンはそのまま、閉じると変更を反映しUndo可能）",
+            "\u2022 Added Start/End buttons beside Play in the top bar: jump to the beginning or to the end of the last note in one tap (the roll scrolls along; works while playing). Home/End keys also supported\n\u2022 Note Properties is a dialog again instead of a tab: bottom tabs are now Note Edit / More, and properties open as a dialog from a long-press on a note or the Properties buttons (basics, folded advanced section and pitch patterns unchanged; changes apply on close and can be undone)"));
         list.add(new Entry("1.3.5",
             "・UIを整理して簡単操作に: 編集画面は大きな再生ボタン・BPM・ループ・元に戻す/やり直しと4つのツールだけに絞り、メニューは「≡メニュー」1つに統合。拍子・メトロノーム・再生速度・先頭へとトラック（M/S・音量）は「その他」タブへ移設し、シンガー名だけ小さく表示\n・その他タブをカテゴリ分け（編集ツール／再生設定／シンガー・トラック／書き出し・保存／表示／設定・ヘルプ）し、おまかせを一番目立つ大きなボタンに。ボタンは最小48dpで大きく読みやすく\n・ノートプロパティは基本（歌詞・音程・強さ）を上に、詳細（微分音・子音速度・モジュレーション・ポルタメント・ビブラート）は折りたたみに\n・空プロジェクト時は「タップしてノートを置く→再生」の簡単ガイドをロール上に表示\n・ピッチパターン追加: ノートプロパティタブに開始5種（下からしゃくり上げ／上から落とし込み／深いしゃくり／軽いしゃくり／沈んでから上がる）と終了5種（下へフォール／上へ跳ね上げ／深いフォール／軽いフォール／上がってから落とす）を名前付きボタンで用意。選択中（複数選択含む）／全ノートへワンタップ適用、開始と終了は組み合わせ可能、Undo1回で戻せる",
             "• Simpler UI: the edit screen now shows only a big Play button, BPM, loop, undo/redo and the four tools; menus are unified into one \u2261 Menu button. Time signature, metronome, playback speed, go-to-start and the track row (M/S, volume) moved to the More tab, with just the singer name shown small\n• More tab is categorized (Edit Tools / Playback / Singer & Track / Export & Save / Display / Settings & Help) with Omakase as a big prominent button; buttons are at least 48dp\n• Note Properties puts basics (lyric, pitch, dynamics) first and folds advanced items (detune, velocity, modulation, portamento, vibrato)\n• Empty projects show a quick guide over the roll: tap to place notes, then press Play\n• Pitch patterns: five start patterns (Scoop up / Drop in / Deep scoop / Light scoop / Dip then rise) and five end patterns (Fall down / Jump up / Deep fall / Light fall / Rise then fall) as named buttons in the Note Properties tab. One-tap apply to selected (including multi-selection) or all notes; start and end combine; one Undo step"));

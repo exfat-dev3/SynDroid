@@ -1382,18 +1382,19 @@ public class TestMain {
         // リリースノートデータ
         {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
-            // v1.3.5 が先頭、旧バージョンの項目も残る
+            // v1.3.6 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 10 && notes.get(0).version.equals("1.3.5")
-                && notes.get(1).version.equals("1.3.4")
-                && notes.get(2).version.equals("1.3.3")
-                && notes.get(3).version.equals("1.3.2")
-                && notes.get(4).version.equals("1.3.1")
-                && notes.get(5).version.equals("1.3")
-                && notes.get(6).version.equals("1.2.1")
-                && notes.get(7).version.equals("1.2")
-                && notes.get(8).version.equals("1.1-pre")
-                && notes.get(9).version.equals("1.0")
+                notes.size() == 11 && notes.get(0).version.equals("1.3.6")
+                && notes.get(1).version.equals("1.3.5")
+                && notes.get(2).version.equals("1.3.4")
+                && notes.get(3).version.equals("1.3.3")
+                && notes.get(4).version.equals("1.3.2")
+                && notes.get(5).version.equals("1.3.1")
+                && notes.get(6).version.equals("1.3")
+                && notes.get(7).version.equals("1.2.1")
+                && notes.get(8).version.equals("1.2")
+                && notes.get(9).version.equals("1.1-pre")
+                && notes.get(10).version.equals("1.0")
                 && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
                 && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty()
                 && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty()
@@ -1403,8 +1404,9 @@ public class TestMain {
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("1.3.5")
-                && ReleaseNotes.VERSION_CODE == 23
+                && ReleaseNotes.VERSION_NAME.equals("1.3.6")
+                && ReleaseNotes.VERSION_CODE == 24
+                && ReleaseNotes.text(false).contains("v1.3.6")
                 && ReleaseNotes.text(false).contains("v1.3.5")
                 && ReleaseNotes.text(false).contains("v1.3.4")
                 && ReleaseNotes.text(false).contains("v1.3.3")

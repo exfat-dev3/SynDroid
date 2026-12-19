@@ -333,7 +333,7 @@ public class NoteEditActivity extends Activity {
     TextView trackNameLabel;
     LinearLayout editPage, morePage;
     final Button[] tabButtons = new Button[3];
-    int currentTab = 0; // 0=ノート編集 1=ノートプロパティ 2=その他
+    int currentTab = 0; // 0=ノート編集 1=その他（プロパティはダイアログ）
     // プロパティパネルの部品
     EditText propLyric, propMidi, propDetune, propPortamento, propIntensity,
         propVelocity, propModulation;
@@ -886,6 +886,16 @@ public class NoteEditActivity extends Activity {
         playButton.setBackground(roundBg(themeAccentColor(), 24));
         playButton.setMinWidth(dp(104));
         playButton.setPadding(dp(20), dp(6), dp(20), dp(6));
+        Button startButton = btn(L("|◀ 最初へ", "|◀ Start"),
+            new View.OnClickListener() {
+                public void onClick(View v) { seekToStart(); }
+            });
+        startButton.setContentDescription(L("最初に行く", "Go to start"));
+        Button endButton = btn(L("最後へ ▶|", "End ▶|"),
+            new View.OnClickListener() {
+                public void onClick(View v) { seekToEnd(); }
+            });
+        endButton.setContentDescription(L("最後に行く", "Go to end"));
         loopButton = btn(Strings.loop, new View.OnClickListener() {
             public void onClick(View v) { loop = !loop; updateLoopButton(); }
         });
@@ -953,7 +963,9 @@ public class NoteEditActivity extends Activity {
         topBar.addView(singerSmallLabel);
         topBar.addView(label(" BPM"));
         topBar.addView(bpmField);
+        topBar.addView(startButton);
         topBar.addView(playButton);
+        topBar.addView(endButton);
         topBar.addView(loopButton);
         topBar.addView(undoButton);
         topBar.addView(redoButton);
@@ -1156,6 +1168,7 @@ public class NoteEditActivity extends Activity {
                     if (nl != selected.len) { pushHistory(); selected.len = nl; }
                     else setStatus(Strings.lenClamped);
                     roll.invalidate(); bendLane.invalidate(); } } }),
+            btn(L("プロパティ", "Properties"), new View.OnClickListener() { public void onClick(View v) { showNoteProperties(); } }),
             btn(Strings.deleteNote, new View.OnClickListener() { public void onClick(View v) { deleteSelected(); } })
         );
         editScroll = new HorizontalScrollView(this);
@@ -1182,11 +1195,8 @@ public class NoteEditActivity extends Activity {
         root.addView(infoScroll, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(22)));
 
-        // ===== タブページ: ノートプロパティ / その他 =====
+        // ===== タブページ: その他（ノートプロパティはダイアログ） =====
         propertyPanel = buildPropertyPanel();
-        propertyPanel.setVisibility(View.GONE);
-        root.addView(propertyPanel, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         morePage = buildMorePage();
         morePage.setVisibility(View.GONE);
         root.addView(morePage, new LinearLayout.LayoutParams(
@@ -1198,9 +1208,8 @@ public class NoteEditActivity extends Activity {
         tabBar.setBackgroundColor(themeMenuColor());
         tabBar.setPadding(dp(4), dp(3), dp(4), dp(3));
         String[] tabNames = {L("ノート編集", "Note Edit"),
-            L("ノートプロパティ", "Note Properties"),
             L("その他", "More")};
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 2; i++) {
             final int tab = i;
             tabButtons[i] = btn(tabNames[i], new View.OnClickListener() {
                 public void onClick(View v) { selectTab(tab); }
@@ -3768,7 +3777,10 @@ public class NoteEditActivity extends Activity {
             cv.drawPath(path, paint);
         }
     }
-    void showNoteProperties() {
+    void showNoteProperties() { showPropertyDialog(); }
+
+    @SuppressWarnings("unused")
+    void showNotePropertiesLegacy() {
         if (selected == null) { setStatus(Strings.selectNote); return; }
         final Note n = selected;
         final int[] midi = {n.midi};
@@ -4509,11 +4521,11 @@ public class NoteEditActivity extends Activity {
             "Space: 再生/停止\nCtrl+Z: 元に戻す\nCtrl+Y / Ctrl+Shift+Z: やり直し\n"
             + "Delete: 選択ノート削除\nCtrl+A: 全選択\nCtrl+S: プロジェクト保存\n"
             + "Ctrl+C / Ctrl+V: コピー/貼り付け\n←/→: 再生ヘッド移動\n"
-            + "Home: 先頭へ",
+            + "Home: 最初へ\nEnd: 最後へ",
             "Space: Play/Stop\nCtrl+Z: Undo\nCtrl+Y / Ctrl+Shift+Z: Redo\n"
             + "Delete: Delete selected\nCtrl+A: Select all\nCtrl+S: Save project\n"
             + "Ctrl+C / Ctrl+V: Copy/Paste\nLeft/Right: Move playhead\n"
-            + "Home: To start");
+            + "Home: To start\nEnd: To end");
         AlertDialog d = new AlertDialog.Builder(this)
             .setTitle(L("キーボードショートカット", "Keyboard Shortcuts"))
             .setMessage(body)
@@ -4561,8 +4573,12 @@ public class NoteEditActivity extends Activity {
             if (!editingText && code == KeyEvent.KEYCODE_DPAD_RIGHT) {
                 seekToBeat(playheadBeat + 1); return true;
             }
-            if (!editingText && code == KeyEvent.KEYCODE_HOME) {
+            if (!editingText && (code == KeyEvent.KEYCODE_HOME
+                    || code == KeyEvent.KEYCODE_MOVE_HOME)) {
                 seekToStart(); return true;
+            }
+            if (!editingText && code == KeyEvent.KEYCODE_MOVE_END) {
+                seekToEnd(); return true;
             }
         }
         return super.dispatchKeyEvent(event);
@@ -4872,26 +4888,61 @@ public class NoteEditActivity extends Activity {
         }
     }
 
-    void setPropertyPanelOpen(boolean open) { selectTab(open ? 1 : 0); }
+    void setPropertyPanelOpen(boolean open) {
+        if (open) showNoteProperties();
+    }
 
-    /** 下部タブ切替。編集状態は保持したまま表示だけ切り替える */
+    /** ノートプロパティをダイアログで開く（旧プロパティタブの項目一式） */
+    void showPropertyDialog() {
+        if (propertyPanel == null) propertyPanel = buildPropertyPanel();
+        refreshPropertyPanel();
+        if (propertyPanel.getParent() instanceof ViewGroup)
+            ((ViewGroup) propertyPanel.getParent()).removeView(propertyPanel);
+        propertyPanel.setLayoutParams(new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(540)));
+        final String before = propertyFieldsSnapshot();
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("ノートプロパティ", "Note Properties"))
+            .setView(propertyPanel)
+            .setPositiveButton(L("閉じる", "Close"),
+                new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(
+                            android.content.DialogInterface dialog, int w) {
+                        // 変更があれば閉じるときに反映（Undo1回分）
+                        if (selected != null
+                                && !before.equals(propertyFieldsSnapshot()))
+                            applyPropertyPanel();
+                    }
+                })
+            .create();
+        showAnimated(d);
+    }
+    String propertyFieldsSnapshot() {
+        if (propLyric == null) return "";
+        return propLyric.getText() + "|" + propMidi.getText() + "|"
+            + propDetune.getText() + "|" + propIntensity.getText() + "|"
+            + propVelocity.getText() + "|" + propModulation.getText() + "|"
+            + propPortamento.getText() + "|" + propVibOn.isChecked() + "|"
+            + propVibDepth.getProgress() + "|" + propVibPeriod.getProgress()
+            + "|" + propVibStart.getProgress() + "|"
+            + propVibFadeIn.getProgress() + "|"
+            + propVibFadeOut.getProgress();
+    }
+
+    /** 下部タブ切替（ノート編集 / その他）。編集状態は保持 */
     void selectTab(int tab) {
         currentTab = tab;
-        propertyPanelOpen = tab == 1;
         if (editPage != null)
             editPage.setVisibility(tab == 0 ? View.VISIBLE : View.GONE);
-        if (propertyPanel != null)
-            propertyPanel.setVisibility(tab == 1 ? View.VISIBLE : View.GONE);
         if (morePage != null)
-            morePage.setVisibility(tab == 2 ? View.VISIBLE : View.GONE);
-        for (int i = 0; i < 3; i++) {
+            morePage.setVisibility(tab == 1 ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < 2; i++) {
             if (tabButtons[i] == null) continue;
             boolean active = i == tab;
             tabButtons[i].setBackground(roundBg(
                 active ? themeAccentColor() : 0xFFEEEEEE, 12));
             tabButtons[i].setTextColor(active ? 0xFFFFFFFF : 0xFF555555);
         }
-        if (tab == 1) refreshPropertyPanel();
         if (tab == 0 && roll != null) roll.invalidate();
     }
 
@@ -5823,8 +5874,20 @@ public class NoteEditActivity extends Activity {
             ms / 60000, (ms / 1000) % 60, ms % 1000);
     }
     void seekToStart() {
+        manualScrollAt = System.currentTimeMillis();
         if (roll != null) roll.beatOffset = 0;
         seekToBeat(0);
+    }
+    /** 最後のノートの終わりへ（ノートが無ければ曲頭）。再生中でもシーク可。 */
+    void seekToEnd() {
+        double end = 0;
+        for (Note n : notes) end = Math.max(end, n.beat + n.len);
+        manualScrollAt = System.currentTimeMillis();
+        if (roll != null) {
+            double vb = roll.visibleBeats();
+            roll.beatOffset = Math.max(0, end - vb * 0.75);
+        }
+        seekToBeat(end);
     }
     void startPlay() {
         if (notes.isEmpty()) { setStatus(Strings.noNotes); return; }
