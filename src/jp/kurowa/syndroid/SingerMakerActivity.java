@@ -129,7 +129,7 @@ public class SingerMakerActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setBackgroundColor(0xFF6200EE);
+        header.setBackgroundColor(0xFFF7F1E3);
         header.setPadding(dp(12), dp(10), dp(12), dp(10));
         Button back = new Button(this);
         back.setText("←");
@@ -140,7 +140,7 @@ public class SingerMakerActivity extends Activity {
         header.addView(back);
         TextView title = new TextView(this);
         title.setText(Strings.singerMaker);
-        title.setTextColor(0xFFFFFFFF);
+        title.setTextColor(0xFF2B2B2B);
         title.setTextSize(20);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setPadding(dp(12), 0, 0, 0);
@@ -197,8 +197,8 @@ public class SingerMakerActivity extends Activity {
         finishBtn.setTextColor(0xFFFFFFFF);
         android.graphics.drawable.GradientDrawable bg =
             new android.graphics.drawable.GradientDrawable();
-        bg.setColor(0xFFE91E63);
-        bg.setCornerRadius(dp(20));
+        bg.setColor(0xFF3A7BD5);
+        bg.setCornerRadius(dp(8));
         finishBtn.setBackground(bg);
         finishBtn.setPadding(dp(18), dp(8), dp(18), dp(8));
         finishBtn.setOnClickListener(new View.OnClickListener() {

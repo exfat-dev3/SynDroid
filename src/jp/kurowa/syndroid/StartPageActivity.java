@@ -77,7 +77,7 @@ public class StartPageActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setBackgroundColor(0xFF6200EE);
+        header.setBackgroundColor(0xFFF7F1E3);
         header.setPadding(dp(24), dp(32), dp(24), dp(26));
 
         ImageView icon = new ImageView(this);
@@ -94,12 +94,12 @@ public class StartPageActivity extends Activity {
         titleCol.setPadding(dp(16), 0, 0, 0);
         TextView title = new TextView(this);
         title.setText("SynDroid");
-        title.setTextColor(0xFFFFFFFF);
+        title.setTextColor(0xFF2B2B2B);
         title.setTextSize(34);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         TextView sub = new TextView(this);
         sub.setText(Strings.subtitle);
-        sub.setTextColor(0xFFE1BEE7);
+        sub.setTextColor(0xFF6B5D43);
         sub.setTextSize(15);
         title.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { onDevTap(); }
@@ -119,8 +119,9 @@ public class StartPageActivity extends Activity {
         newProject.setTextColor(0xFFFFFFFF);
         newProject.setTextSize(17);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFFE91E63);
-        bg.setCornerRadius(dp(24));
+        bg.setColor(0xFF3A7BD5);
+        bg.setCornerRadius(dp(8));
+        bg.setStroke(Math.max(2, dp(2)), 0xFF2A5CA8);
         newProject.setBackground(bg);
         newProject.setPadding(dp(20), dp(12), dp(20), dp(12));
         newProject.setOnClickListener(new View.OnClickListener() {
@@ -230,7 +231,7 @@ public class StartPageActivity extends Activity {
         card.setPadding(dp(14), dp(10), dp(14), dp(10));
         GradientDrawable cardBg = new GradientDrawable();
         cardBg.setColor(0xFFFFF3E0);
-        cardBg.setCornerRadius(dp(10));
+        cardBg.setCornerRadius(dp(8));
         cardBg.setStroke(dp(1), 0xFFFFB74D);
         card.setBackground(cardBg);
         TextView title = new TextView(this);
@@ -310,7 +311,7 @@ public class StartPageActivity extends Activity {
             item.setPadding(dp(14), dp(10), dp(14), dp(10));
             GradientDrawable itemBg = new GradientDrawable();
             itemBg.setColor(0xFFF3E5F5);
-            itemBg.setCornerRadius(dp(10));
+            itemBg.setCornerRadius(dp(8));
             item.setBackground(itemBg);
             TextView name = new TextView(this);
             name.setText(e.name.isEmpty() ? "Untitled" : e.name);

@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="jp.kurowa.syndroid" android:versionCode="24" android:versionName="1.3.6">
+    package="jp.kurowa.syndroid" android:versionCode="25" android:versionName="1.3.7">
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <application android:label="SynDroid" android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:theme="@style/SynDroidTheme"
         android:allowBackup="true">
         <activity android:name=".StartPageActivity" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|fontScale|uiMode|locale|layoutDirection|touchscreen|navigation">
             <intent-filter>

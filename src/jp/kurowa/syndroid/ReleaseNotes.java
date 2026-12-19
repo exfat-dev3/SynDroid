@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 24;
-    public static final String VERSION_NAME = "1.3.6";
+    public static final int VERSION_CODE = 25;
+    public static final String VERSION_NAME = "1.3.7";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("1.3.7",
+            "・編集メニューの「神機能（編集）」を「その他機能」に改名し、メニューの一番下へ移動（中身はそのまま）\n・UIをMaterialデザインからSynDroid独自デザインに変更: 生成り基調＋青アクセント、フラットな角丸8dpボタンにはっきりした枠線、影・ピル型を廃止。押下/選択/再生状態が一目で分かり、ボタンは48dp以上で位置が跳ねない。画面サイズ・回転・文字拡大でも崩れにくい安定レイアウトに（テーマ切替は色替えとして維持）",
+            "\u2022 Renamed the Edit menu's God Features submenu to More Tools and moved it to the bottom of the menu (contents unchanged)\n\u2022 New original SynDroid UI instead of Material design: warm off-white base with blue accent, flat 8dp-radius buttons with clear borders, no shadows or pill shapes. Pressed/selected/playing states are obvious, buttons are at least 48dp and do not jump around, and the layout stays stable across window sizes, rotation and font scaling (themes remain as color variants)"));
         list.add(new Entry("1.3.6",
             "・上部バーに「最初へ」「最後へ」ボタンを追加: 再生ボタンの両側から曲頭／最後のノートの終わりへワンタップで移動（ロールも追従スクロール、再生中でもシーク可）。キーボードのHome/Endキーにも対応\n・ノートプロパティはタブからダイアログ方式に戻した: 下部タブは「ノート編集 / その他」の2つになり、プロパティはノート長押し・編集行やレーンの「プロパティ」ボタンからダイアログで開く（基本＋詳細折りたたみ＋ピッチパターンはそのまま、閉じると変更を反映しUndo可能）",
             "\u2022 Added Start/End buttons beside Play in the top bar: jump to the beginning or to the end of the last note in one tap (the roll scrolls along; works while playing). Home/End keys also supported\n\u2022 Note Properties is a dialog again instead of a tab: bottom tabs are now Note Edit / More, and properties open as a dialog from a long-press on a note or the Properties buttons (basics, folded advanced section and pitch patterns unchanged; changes apply on close and can be undone)"));

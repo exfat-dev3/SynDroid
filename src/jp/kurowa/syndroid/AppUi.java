@@ -3,6 +3,8 @@ package jp.kurowa.syndroid;
 import android.app.*;
 import android.content.*;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.view.View;
 import android.widget.*;
@@ -16,6 +18,46 @@ import java.util.List;
 public class AppUi {
     static int dp(Activity a, int v) {
         return (int)(v * a.getResources().getDisplayMetrics().density);
+    }
+    // ---------- SynDroid独自UI（Material風にしない） ----------
+    // フラット・角丸8dp・はっきりした枠線・影なし・押下/無効状態が分かる。
+    public static int shade(int color, float f) {
+        int a = (color >>> 24) & 0xFF;
+        int r = Math.min(255, (int)(((color >> 16) & 0xFF) * f));
+        int g = Math.min(255, (int)(((color >> 8) & 0xFF) * f));
+        int b = Math.min(255, (int)((color & 0xFF) * f));
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+    public static GradientDrawable flatBg(Activity a, int fill, int stroke) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fill);
+        d.setCornerRadius(dp(a, 8));
+        d.setStroke(Math.max(2, dp(a, 2)), stroke);
+        return d;
+    }
+    /** 押下で濃くなり枠が太く、無効で薄くなるボタン背景（影・リップルなし） */
+    public static StateListDrawable buttonBg(Activity a, int fill, int stroke) {
+        GradientDrawable pressed = flatBg(a, shade(fill, 0.82f), stroke);
+        pressed.setStroke(Math.max(3, dp(a, 3)), stroke);
+        int disFill = (fill & 0x00FFFFFF) | 0x66000000;
+        StateListDrawable s = new StateListDrawable();
+        s.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        s.addState(new int[]{-android.R.attr.state_enabled},
+            flatBg(a, disFill, stroke));
+        s.addState(new int[]{}, flatBg(a, fill, stroke));
+        return s;
+    }
+    public static void styleFlatButton(Activity a, Button b,
+            int fill, int stroke, int textColor) {
+        b.setBackground(buttonBg(a, fill, stroke));
+        b.setTextColor(textColor);
+        b.setAllCaps(false);
+        b.setElevation(0);
+        b.setStateListAnimator(null);
+        b.setMinHeight(dp(a, 48));
+        b.setMinimumHeight(dp(a, 48));
+        b.setMinWidth(dp(a, 48));
+        b.setMinimumWidth(dp(a, 48));
     }
     static void showAnimated(Activity a, AlertDialog d) {
         int id = a.getResources().getIdentifier("DialogAnim", "style",

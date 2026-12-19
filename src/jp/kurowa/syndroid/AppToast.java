@@ -64,11 +64,11 @@ public class AppToast {
         int padH = dp(density, 16), padV = dp(density, 10);
         toast.setPadding(padH, padV, padH, padV);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xE63B2A5D); // 紫テーマ（半透明の濃紫）
-        bg.setCornerRadius(dp(density, 24));
-        bg.setStroke(dp(density, 1), 0xFF7E57C2);
+        bg.setColor(0xF22E3A4A); // 独自UI（濃い青灰・ほぼ不透明）
+        bg.setCornerRadius(dp(density, 8));
+        bg.setStroke(Math.max(2, dp(density, 2)), 0xFF7FA8D9);
         toast.setBackground(bg);
-        toast.setElevation(dp(density, 6));
+        toast.setElevation(0);
 
         int iconId = activity.getResources().getIdentifier(
             "ic_launcher", "drawable", activity.getPackageName());

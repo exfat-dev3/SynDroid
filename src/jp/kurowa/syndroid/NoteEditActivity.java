@@ -674,13 +674,25 @@ public class NoteEditActivity extends Activity {
     @Override public void onBackPressed() { backToStart(); }
 
     // ---------- UI ----------
+    int themeSurfaceColor() {
+        return darkTheme() ? 0xFF3A3A3A : 0xFFFFFDF8;
+    }
+    int themeStrokeColor() {
+        return darkTheme() ? 0xFF8A8A8A
+            : themeIndex == 2 ? 0xFF9575CD : 0xFFB8A88F;
+    }
+    int themeTextColor() {
+        return darkTheme() ? 0xFFF2F2F2 : 0xFF2B2B2B;
+    }
     Button btn(String text, View.OnClickListener l) {
         Button b = new Button(this); b.setText(text); b.setOnClickListener(l);
-        b.setAllCaps(false);
         b.setTextSize(15);
-        b.setMinHeight(dp(48));
-        b.setMinimumHeight(dp(48));
+        AppUi.styleFlatButton(this, b, themeSurfaceColor(),
+            themeStrokeColor(), themeTextColor());
         b.setPadding(dp(10), dp(4), dp(10), dp(4));
+        // 状態で幅が跳ねないよう、文字が1行に収まる範囲で固定寄りに
+        b.setSingleLine(true);
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);
         return b;
     }
     LinearLayout row(View... views) {
@@ -700,31 +712,34 @@ public class NoteEditActivity extends Activity {
     void styleInput(EditText input) {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(darkTheme() ? 0xFF424242 : 0xFFFFFFFF);
-        bg.setCornerRadius(dp(6));
-        bg.setStroke(Math.max(1, dp(1)),
-            darkTheme() ? 0xFF757575 : 0xFFBDBDBD);
+        bg.setCornerRadius(dp(8));
+        bg.setStroke(Math.max(2, dp(2)), themeStrokeColor());
         input.setBackground(bg);
         input.setTextColor(darkTheme() ? 0xFFFFFFFF : 0xFF212121);
         input.setHintTextColor(darkTheme() ? 0xFFBDBDBD : 0xFF9E9E9E);
         input.setTextSize(14);
         input.setSingleLine(true);
-        input.setMinHeight(dp(34));
+        input.setMinHeight(dp(40));
         input.setPadding(dp(8), dp(4), dp(8), dp(4));
     }
 
-    GradientDrawable roundBg(int color, int radiusDp) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color); d.setCornerRadius(dp(radiusDp));
-        return d;
+    /** 独自UIの面: 角丸は最大8dp、枠線付き、押下で濃くなる（ピル型・影なし） */
+    android.graphics.drawable.Drawable roundBg(int color, int radiusDp) {
+        int fill = color;
+        if (color == 0xFFEEEEEE) fill = themeSurfaceColor();
+        if (color == 0xFFF8BBD0)
+            fill = darkTheme() ? 0xFF2C4A73 : 0xFFDCE9FA;
+        int stroke = fill == themeAccentColor()
+            ? AppUi.shade(fill, 0.65f) : themeStrokeColor();
+        return AppUi.buttonBg(this, fill, stroke);
     }
     TextView menuLabel(String name, final int index) {
         TextView v = new TextView(this);
         v.setText(name); v.setTextColor(themeMenuTextColor()); v.setTextSize(15);
-        // ネイティブ風タッチフィードバック
-        android.util.TypedValue tv = new android.util.TypedValue();
-        if (getTheme().resolveAttribute(
-                android.R.attr.selectableItemBackground, tv, true))
-            v.setBackgroundResource(tv.resourceId);
+        // 独自UI: リップルなし、押下で濃くなるフラット背景
+        v.setBackground(AppUi.buttonBg(this, themeMenuColor(),
+            themeStrokeColor()));
+        v.setMinHeight(dp(48));
         v.setPadding(dp(8), dp(6), dp(8), dp(6));
         v.setOnClickListener(new View.OnClickListener() {
             public void onClick(View anchor) { showMenu(index, anchor); }
@@ -815,9 +830,9 @@ public class NoteEditActivity extends Activity {
     }
     int themeMenuColor() {
         // OpenUtau風: 明るいグレー基調＋ピンク差し色 / 従来: 紫
-        return darkTheme() ? 0xFF212121
+        return darkTheme() ? 0xFF262626
             : themeIndex == 2 ? 0xFF6200EE
-            : themeIndex == 4 ? 0xFFFAF3E8 : 0xFFEEEEEE;
+            : themeIndex == 4 ? 0xFFFAF3E8 : 0xFFF7F1E3;
     }
     int themeMenuTextColor() {
         return darkTheme() || themeIndex == 2 ? 0xFFFFFFFF : 0xFF333333;
@@ -825,9 +840,12 @@ public class NoteEditActivity extends Activity {
     int themeBarColor() {
         return darkTheme() ? 0xFF303030
             : themeIndex == 2 ? 0xFFF3E5F5
-            : themeIndex == 4 ? 0xFFF3E9D8 : 0xFFF5F5F5;
+            : themeIndex == 4 ? 0xFFF3E9D8 : 0xFFFBF7EE;
     }
-    int themeAccentColor() { return themeIndex == 4 ? 0xFF1E88E5 : 0xFFE91E63; }
+    int themeAccentColor() {
+        return themeIndex == 2 ? 0xFF7B1FA2
+            : themeIndex == 4 ? 0xFF1E6FD9 : 0xFF3A7BD5;
+    }
     boolean fxActive() {
         return fx.anyStereo() || fx.fadeInSec > 0 || fx.fadeOutSec > 0
             || fx.normalize || fx.eqLow != 1 || fx.eqHigh != 1
@@ -883,7 +901,7 @@ public class NoteEditActivity extends Activity {
         });
         playButton.setTextColor(0xFFFFFFFF); playButton.setTextSize(17);
         playButton.setTypeface(Typeface.DEFAULT_BOLD);
-        playButton.setBackground(roundBg(themeAccentColor(), 24));
+        playButton.setBackground(roundBg(themeAccentColor(), 8));
         playButton.setMinWidth(dp(104));
         playButton.setPadding(dp(20), dp(6), dp(20), dp(6));
         Button startButton = btn(L("|◀ 最初へ", "|◀ Start"),
@@ -974,8 +992,10 @@ public class NoteEditActivity extends Activity {
         topScroll.setBackgroundColor(themeMenuColor());
         topScroll.setHorizontalScrollBarEnabled(false);
         topScroll.addView(topBar);
+        topScroll.setMinimumHeight(dp(56));
         root.addView(topScroll, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // ===== 2段目: トラック＋パート帯を1段に統合（薄く） =====
         LinearLayout trackRow = new LinearLayout(this);
@@ -1000,11 +1020,11 @@ public class NoteEditActivity extends Activity {
             public void onClick(View v) {
                 trackMuted = !trackMuted;
                 saveGodSettings();
-                v.setBackground(roundBg(trackMuted ? 0xFFE91E63 : 0xFFEEEEEE, 12));
+                v.setBackground(roundBg(trackMuted ? 0xFFD64545 : 0xFFEEEEEE, 12));
                 setStatus(L("ミュート", "Mute") + ": " + (trackMuted ? "ON" : "OFF"));
             }
         });
-        muteBtn.setBackground(roundBg(trackMuted ? 0xFFE91E63 : 0xFFEEEEEE, 12));
+        muteBtn.setBackground(roundBg(trackMuted ? 0xFFD64545 : 0xFFEEEEEE, 12));
         trackRow.addView(muteBtn);
         final Button soloBtn = btn("S", new View.OnClickListener() {
             public void onClick(View v) {
@@ -1130,8 +1150,10 @@ public class NoteEditActivity extends Activity {
         HorizontalScrollView bendScroll = new HorizontalScrollView(this);
         bendScroll.setHorizontalScrollBarEnabled(false);
         bendScroll.addView(bendHeader);
+        bendScroll.setMinimumHeight(dp(52));
         editPage.addView(bendScroll, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT));
         laneHandleView = makeResizeHandle(false);
         editPage.addView(laneHandleView, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(16)));
@@ -1216,8 +1238,9 @@ public class NoteEditActivity extends Activity {
             });
             tabButtons[i].setTextSize(14);
             tabButtons[i].setTypeface(Typeface.DEFAULT_BOLD);
+            tabButtons[i].setMinHeight(dp(52));
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
-                0, dp(52), 1f);
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             tp.setMargins(dp(2), 0, dp(2), 0);
             tabBar.addView(tabButtons[i], tp);
         }
@@ -1305,7 +1328,7 @@ public class NoteEditActivity extends Activity {
         if (metronomeButton == null) return;
         metronomeButton.setBackground(roundBg(
             metronomeOn ? 0xFFF8BBD0 : 0xFFEEEEEE, 18));
-        metronomeButton.setTextColor(metronomeOn ? 0xFFC2185B : 0xFF555555);
+        metronomeButton.setTextColor(metronomeOn ? themeAccentColor() : themeTextColor());
     }
     void setPlaySpeed(double speed) {
         playSpeed = Playback.normalizeSpeed(speed);
@@ -1318,7 +1341,7 @@ public class NoteEditActivity extends Activity {
     void updateLoopButton() {
         if (loopButton == null) return;
         loopButton.setBackground(roundBg(loop ? 0xFFF8BBD0 : 0xFFEEEEEE, 18));
-        loopButton.setTextColor(loop ? 0xFFC2185B : 0xFF555555);
+        loopButton.setTextColor(loop ? themeAccentColor() : themeTextColor());
     }
     void setTool(int tool) {
         currentTool = tool;
@@ -1330,7 +1353,7 @@ public class NoteEditActivity extends Activity {
             if (toolButtons[i] == null) continue;
             boolean active = i == currentTool;
             toolButtons[i].setBackground(roundBg(active ? themeAccentColor() : 0xFFEEEEEE, 14));
-            toolButtons[i].setTextColor(active ? 0xFFFFFFFF : 0xFF444444);
+            toolButtons[i].setTextColor(active ? 0xFFFFFFFF : themeTextColor());
         }
     }
     List<double[]> noteSpansMidi() {
@@ -1488,7 +1511,7 @@ public class NoteEditActivity extends Activity {
             m.add(0, 82, 9, Strings.deleteSelNotes);
             m.add(0, 10, 10, Strings.deleteSel);
             m.add(0, 11, 11, Strings.deleteAll);
-            SubMenu god = m.addSubMenu(L("神機能（編集）", "God Features (Edit)"));
+            SubMenu god = m.addSubMenu(0, 0, 12, L("その他機能", "More Tools"));
             god.add(0, 2000, 0, L("全選択", "Select All"));
             god.add(0, 2001, 1, L("選択反転", "Invert Selection"));
             god.add(0, 2002, 2, L("ノート分割", "Split Notes"));
@@ -4884,7 +4907,7 @@ public class NoteEditActivity extends Activity {
             boolean active = i == laneMode;
             laneButtons[i].setBackground(roundBg(
                 active ? themeAccentColor() : 0xFFEEEEEE, 12));
-            laneButtons[i].setTextColor(active ? 0xFFFFFFFF : 0xFF555555);
+            laneButtons[i].setTextColor(active ? 0xFFFFFFFF : themeTextColor());
         }
     }
 
@@ -4898,8 +4921,10 @@ public class NoteEditActivity extends Activity {
         refreshPropertyPanel();
         if (propertyPanel.getParent() instanceof ViewGroup)
             ((ViewGroup) propertyPanel.getParent()).removeView(propertyPanel);
+        int screenH = getResources().getDisplayMetrics().heightPixels;
         propertyPanel.setLayoutParams(new ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(540)));
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            Math.min(dp(540), (int)(screenH * 0.82f))));
         final String before = propertyFieldsSnapshot();
         AlertDialog d = new AlertDialog.Builder(this)
             .setTitle(L("ノートプロパティ", "Note Properties"))
@@ -4941,7 +4966,7 @@ public class NoteEditActivity extends Activity {
             boolean active = i == tab;
             tabButtons[i].setBackground(roundBg(
                 active ? themeAccentColor() : 0xFFEEEEEE, 12));
-            tabButtons[i].setTextColor(active ? 0xFFFFFFFF : 0xFF555555);
+            tabButtons[i].setTextColor(active ? 0xFFFFFFFF : themeTextColor());
         }
         if (tab == 0 && roll != null) roll.invalidate();
     }
@@ -4951,7 +4976,7 @@ public class NoteEditActivity extends Activity {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(12), dp(8), dp(12), dp(16));
-        form.setBackgroundColor(darkTheme() ? 0xFF303030 : 0xFFFAFAFA);
+        form.setBackgroundColor(themeBarColor());
         // おまかせは一番目立つ位置に大きなボタンで
         Button omakaseBtn = btn(L("✨ おまかせ自動調整…", "✨ Omakase (Auto-tune)…"),
             new View.OnClickListener() {
@@ -5109,7 +5134,7 @@ public class NoteEditActivity extends Activity {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(10), dp(8), dp(10), dp(12));
-        form.setBackgroundColor(darkTheme() ? 0xFF303030 : 0xFFFAFAFA);
+        form.setBackgroundColor(themeBarColor());
         TextView title = label(L("ノートプロパティ", "Note Properties"));
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(15);
@@ -5143,7 +5168,7 @@ public class NoteEditActivity extends Activity {
                         targetBtns[j].setBackground(roundBg(
                             active ? themeAccentColor() : 0xFFEEEEEE, 12));
                         targetBtns[j].setTextColor(
-                            active ? 0xFFFFFFFF : 0xFF555555);
+                            active ? 0xFFFFFFFF : themeTextColor());
                     }
                 }
             });
