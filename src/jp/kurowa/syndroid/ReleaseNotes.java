@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 35;
-    public static final String VERSION_NAME = "2.0.1";
+    public static final int VERSION_CODE = 36;
+    public static final String VERSION_NAME = "2.0.2";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("2.0.2",
+            "・スタート画面の姉妹アプリ「Shiftroid」紹介カードを常時表示にしました。閉じる（×）ボタンと設定の表示切替を無くし、以前非表示にしていた場合も表示されます",
+            "\u2022 The Shiftroid sister-app card on the home screen is now always shown. The close (\u00d7) button and the Settings toggle were removed, and the card reappears even if it was hidden before"));
         list.add(new Entry("2.0.1",
             "・スタート画面（ホーム画面）に姉妹アプリ「Shiftroid」の紹介カードを追加: VocalShifter風ピッチ編集アプリ（TD-PSOLA合成）の紹介で、タップするとGitHubページを開きます。×ボタンで閉じられ、設定の「姉妹アプリの紹介」から再表示できます",
             "\u2022 Added a sister-app card for Shiftroid on the home screen: a VocalShifter-style pitch editor (TD-PSOLA). Tap it to open the GitHub page, close it with the \u00d7 button, and re-enable it anytime from Settings (Sister app card)"));
