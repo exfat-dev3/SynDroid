@@ -25,6 +25,7 @@ public class StartPageActivity extends Activity {
     List<Singers.Singer> settingsSingers;
     LinearLayout recentContainer;
     LinearLayout autosaveContainer;
+    LinearLayout shiftroidAdContainer;
 
     boolean devMode() {
         return getSharedPreferences("syndroid", MODE_PRIVATE)
@@ -196,6 +197,12 @@ public class StartPageActivity extends Activity {
             ViewGroup.LayoutParams.WRAP_CONTENT);
         helpLp.topMargin = dp(12);
         body.addView(helpRow, helpLp);
+
+        // 姉妹アプリ Shiftroid の紹介カード（閉じたら設定で再表示可）
+        shiftroidAdContainer = new LinearLayout(this);
+        shiftroidAdContainer.setOrientation(LinearLayout.VERTICAL);
+        body.addView(shiftroidAdContainer);
+        refreshShiftroidAd();
 
         // 前回の編集を復元（自動保存があるときだけ表示）
         autosaveContainer = new LinearLayout(this);
@@ -713,6 +720,98 @@ public class StartPageActivity extends Activity {
         tv.setPadding(0, dp(16), 0, dp(4));
         return tv;
     }
+
+    boolean showShiftroidAd() {
+        return getSharedPreferences("syndroid", MODE_PRIVATE)
+            .getBoolean("showShiftroidAd", true);
+    }
+    void openShiftroidPage() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://github.com/exfat-dev3/ShiftRoid")));
+        } catch (Exception e) {
+            AppToast.show(this, Strings.en
+                ? "Could not open the Shiftroid page"
+                : "Shiftroidのページを開けませんでした");
+        }
+    }
+    void refreshShiftroidAd() {
+        if (shiftroidAdContainer == null) return;
+        shiftroidAdContainer.removeAllViews();
+        if (!showShiftroidAd()) return;
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(0xFF0B1F4A);
+        cardBg.setCornerRadius(dp(12));
+        cardBg.setStroke(Math.max(2, dp(2)), 0xFFFFD400);
+        card.setBackground(cardBg);
+        card.setPadding(dp(16), dp(12), dp(8), dp(12));
+        card.setContentDescription(Strings.en
+            ? "Sister app Shiftroid, a VocalShifter-style pitch editor. Tap to open GitHub."
+            : "姉妹アプリ Shiftroid、VocalShifter風ピッチ編集アプリ。タップでGitHubを開きます。");
+        card.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { openShiftroidPage(); }
+        });
+
+        TextView badge = new TextView(this);
+        badge.setText("S");
+        badge.setTextColor(0xFF0B1F4A);
+        badge.setTextSize(22);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        badge.setGravity(Gravity.CENTER);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setColor(0xFFFFD400);
+        badgeBg.setCornerRadius(dp(10));
+        badge.setBackground(badgeBg);
+        card.addView(badge, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(dp(12), 0, dp(4), 0);
+        TextView adTitle = new TextView(this);
+        adTitle.setText(Strings.en
+            ? "Sister app: Shiftroid"
+            : "姉妹アプリ Shiftroid");
+        adTitle.setTextColor(0xFFFFD400);
+        adTitle.setTextSize(17);
+        adTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        texts.addView(adTitle);
+        TextView adBody = new TextView(this);
+        adBody.setText(Strings.en
+            ? "A VocalShifter-style pitch editor (TD-PSOLA). Tap to view on GitHub."
+            : "VocalShifter風ピッチ編集アプリ（TD-PSOLA合成）。タップでGitHubへ。");
+        adBody.setTextColor(0xFFFFFFFF);
+        adBody.setTextSize(13);
+        texts.addView(adBody);
+        card.addView(texts, new LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button close = new Button(this);
+        close.setText("×");
+        close.setAllCaps(false);
+        close.setTextColor(0xFFFFD400);
+        close.setTextSize(18);
+        close.setBackgroundColor(0x00000000);
+        close.setContentDescription(Strings.en
+            ? "Hide the Shiftroid card"
+            : "Shiftroidの紹介カードを閉じる");
+        close.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                getSharedPreferences("syndroid", MODE_PRIVATE).edit()
+                    .putBoolean("showShiftroidAd", false).apply();
+                refreshShiftroidAd();
+            }
+        });
+        card.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardLp.topMargin = dp(12);
+        shiftroidAdContainer.addView(card, cardLp);
+    }
     void showSettingsDialog() {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
@@ -878,6 +977,24 @@ public class StartPageActivity extends Activity {
             // 試験運用機能（開発者モードONのときだけ）
             AppUi.addExperimentalSection(this, form, null);
         }
+
+        // 姉妹アプリ紹介カードの表示
+        form.addView(sectionLabel(Strings.en
+            ? "Sister app card" : "姉妹アプリの紹介"));
+        final CheckBox shiftroidCheck = new CheckBox(this);
+        shiftroidCheck.setText(Strings.en
+            ? "Show the Shiftroid card on the home screen"
+            : "ホーム画面にShiftroidの紹介カードを表示");
+        shiftroidCheck.setChecked(showShiftroidAd());
+        shiftroidCheck.setOnCheckedChangeListener(
+            new CompoundButton.OnCheckedChangeListener() {
+                public void onCheckedChanged(CompoundButton b, boolean checked) {
+                    getSharedPreferences("syndroid", MODE_PRIVATE).edit()
+                        .putBoolean("showShiftroidAd", checked).apply();
+                    refreshShiftroidAd();
+                }
+            });
+        form.addView(shiftroidCheck);
 
         // リリースノート
         form.addView(sectionLabel(Strings.releaseNotes));

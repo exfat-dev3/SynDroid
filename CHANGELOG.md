@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.0.1
+
+- スタート画面（ホーム画面）に姉妹アプリ「Shiftroid」の
+  紹介カードを追加。VocalShifter風ピッチ編集アプリ
+  （TD-PSOLA合成、濃紺＋黄色デザイン）で、タップすると
+  GitHubページ（https://github.com/exfat-dev3/ShiftRoid）を
+  開く。×ボタンで非表示にでき、設定の「姉妹アプリの紹介」
+  から再表示可能
+
 ## v2.0.0 (Stable)
 
 - Stable（正式版）として公開。v1.2.1以降の追加機能

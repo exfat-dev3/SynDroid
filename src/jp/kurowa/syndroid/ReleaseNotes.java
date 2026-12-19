@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 34;
-    public static final String VERSION_NAME = "2.0.0";
+    public static final int VERSION_CODE = 35;
+    public static final String VERSION_NAME = "2.0.1";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("2.0.1",
+            "・スタート画面（ホーム画面）に姉妹アプリ「Shiftroid」の紹介カードを追加: VocalShifter風ピッチ編集アプリ（TD-PSOLA合成）の紹介で、タップするとGitHubページを開きます。×ボタンで閉じられ、設定の「姉妹アプリの紹介」から再表示できます",
+            "\u2022 Added a sister-app card for Shiftroid on the home screen: a VocalShifter-style pitch editor (TD-PSOLA). Tap it to open the GitHub page, close it with the \u00d7 button, and re-enable it anytime from Settings (Sister app card)"));
         list.add(new Entry("2.0.0",
             "・SynDroid v2.0.0（Stable・正式版）になりました。v1.2.1以降に追加してきた機能を正式版としてまとめました\n・編集: おまかせ自動調整、編集支援50機能（MIDI入出力・分割/結合・クオンタイズ・ヒューマナイズ・スケールスナップ・小節操作・歌詞検索置換等）、ハーモニー自動生成、アルペジオ、リズムパターン、フレーズ色分け、歌詞変換（漢字→ひらがな・英語→カタカナ近似）、ブレス提案、語尾プリセット、ピッチ開始/終了パターン各5種\n・UI: 独自フラットUI、下部タブ「ノート編集/その他」、ノートプロパティのダイアログ、「最初へ/最後へ」ボタン、チュートリアル・サンプル曲・ヘルプ/FAQ、片手操作モード、アクセントカラー\n・音: 伴奏トラック読み込み、簡易ミキサー、マスタリング、ステム書き出し、メトロノーム・カウントイン、FX（リバーブ/エコー/コーラス/EQ/パン等）\n・プロジェクト: USTX読み込み、プロジェクト一覧、自動バックアップ世代管理、作者/ジャンル/コメント、WAV/プロジェクト共有\n・安定性: クラッシュ時に編集内容を自動保存して復元案内、自動保存、エラーはトーストで通知、画面リサイズで編集が消えない\n・LineUnU（ENUNU対応）はベータ機能として提供します: ENUNU音源を選んだときだけスマホ単体推論で歌います。音質は本家と異なる場合があり、推論は重く数秒のフレーズで数十秒かかることがあります。対応音源・モデル構成にも制限があります。通常のUTAU音源と内蔵ボイスはデフォルトエンジンLiSyn (Fave) で安定して使えます",
             "\u2022 SynDroid v2.0.0 is now a stable release, consolidating everything added since v1.2.1\n\u2022 Editing: Omakase auto-tune, 50 editing features (MIDI import/export, split/join, quantize, humanize, scale snap, bar operations, lyric find-replace, etc.), auto harmony, arpeggio, rhythm patterns, phrase coloring, lyric conversion (kanji to hiragana, English to katakana approximation), breath suggestions, ending presets, five pitch start/end patterns each\n\u2022 UI: original flat UI, bottom tabs (Note Edit / More), note properties dialog, Start/End buttons, tutorial, sample song, Help/FAQ, one-hand mode, accent colors\n\u2022 Audio: accompaniment track loading, simple mixer, mastering, stem export, metronome/count-in, FX (reverb/echo/chorus/EQ/pan etc.)\n\u2022 Projects: USTX import, project list, auto-backup generations, author/genre/comment, WAV/project sharing\n\u2022 Stability: crash guard autosaves edits with restore guidance, autosave, error toasts, edits survive window resizing\n\u2022 LineUnU (ENUNU support) ships as a beta feature: it sings by on-device inference only when an ENUNU voicebank is selected. Quality may differ from the original, inference is heavy (tens of seconds for a few seconds of singing), and only some voicebank/model layouts are supported. UTAU voicebanks and the built-in voice run stably on the default LiSyn (Fave) engine"));
