@@ -26,12 +26,14 @@ SynDroid は、ユーザーの個人情報を収集しません（SynSpaceへ投
   Funnelのhttpsへ到達できない場合に限り、同一PC内のWaydroid等向け
   アドレス（`http://192.168.240.1:8940`、平文httpの許可はこの
   アドレスのみ）へ自動で切り替わります。曲を投稿すると、
-  タイトル・作者名・WAV（と付けた場合はプロジェクト .sdp）が
+  タイトル・作者名・使っている歌声（音源名）・WAV（と付けた
+  場合はプロジェクト .sdpj）が
   そのサーバーへ送られ、公開されます。一覧・再生・いいねでは
   曲の取得といいねの送信だけを行います。いいね済みの記録は
-  端末内にのみ保存されます。
+  端末内にのみ保存されます。管理ログインを使った場合は、入力した
+  管理パスワードがそのサーバーへ送られます（アプリには保存されません）。
 - 解析ツール・広告・トラッキングは含まれていません。
-- プロジェクト（.sdp）、読み込んだ音源、作成した音源、設定はすべて
+- プロジェクト（.sdpj）、読み込んだ音源、作成した音源、設定はすべて
   端末内に保存されます。ユーザーがファイルとして書き出した場合にのみ、
   ユーザーの操作で端末外へ出ます。
 
@@ -57,10 +59,13 @@ server you post to; see below).
   reached, the app automatically falls back to the same-PC Waydroid
   address (`http://192.168.240.1:8940`; plain http is allowed only
   for that address). When you
-  post a song, the title, author name and WAV (plus the project .sdp
+  post a song, the title, author name, voicebank (singer) name
+  and WAV (plus the project .sdpj
   if included) are sent to that server and published. Listing,
   playing and liking only fetch songs and send likes. Your liked-song
-  record is stored only on your device.
+  record is stored only on your device. If you use admin login, the
+  admin password you enter is sent to that server (it is not stored
+  in the app).
 - There is no analytics, advertising, or tracking.
 - Projects, imported voicebanks, created voicebanks, and settings are all
   stored on your device. They leave the device only when you explicitly

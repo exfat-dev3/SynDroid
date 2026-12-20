@@ -12,13 +12,16 @@ import java.util.Map;
  *
  * サーバーAPI仕様:
  *   GET  /api/songs?offset=0&limit=50
- *        -> {"songs":[{id,title,author,likes,created_at,has_project}],
- *            "total":N}（新しい順）
- *   POST /api/songs  {"title","author","wav_base64","sdp_base64"(任意)}
+ *        -> {"songs":[{id,title,author,singer,likes,created_at,
+ *            has_project,project_ext}],"total":N}（新しい順）
+ *   POST /api/songs  {"title","author","singer","wav_base64",
+ *            "sdpj_base64"(任意。旧 "sdp_base64" もサーバーは受付)}
  *        -> 201 {"id":"..."} / エラー {"error":"..."}
  *   GET  /api/songs/<id>/audio    -> WAV
- *   GET  /api/songs/<id>/project  -> .sdp（無ければ404）
+ *   GET  /api/songs/<id>/project  -> .sdpj（旧投稿は .sdp。無ければ404）
  *   POST /api/songs/<id>/like     -> {"likes":N}
+ *   POST /api/admin/login {"password"} -> {"token","expires_at"}
+ *   POST /api/admin/logout（Bearer） / DELETE /api/songs/<id>（Bearer可）
  */
 public class SynSpace {
     /**
@@ -46,6 +49,7 @@ public class SynSpace {
     public static final int MAX_ID_CHARS = 128;
     public static final int MAX_TITLE_CHARS = 200;
     public static final int MAX_AUTHOR_CHARS = 100;
+    public static final int MAX_SINGER_CHARS = 100;
     public static final int MAX_LIKES = 1000000000;
     public static final int MAX_TOTAL = 1000000;
     /** created_at の上限（2100年のミリ秒） */
@@ -56,6 +60,10 @@ public class SynSpace {
         public String id = "";
         public String title = "";
         public String author = "";
+        /** 使っている歌声（音源名）。旧投稿は空 */
+        public String singer = "";
+        /** プロジェクト拡張子 "sdpj"/"sdp"/""（無し） */
+        public String projectExt = "";
         public int likes = 0;
         /** 投稿日時（epoch秒。サーバーがミリ秒で返した場合はそのまま保持） */
         public long createdAt = 0;
@@ -218,6 +226,15 @@ public class SynSpace {
         return baseUrlOrDefault(base) + "/api/songs/"
             + encodeSegment(id) + "/project";
     }
+    public static String adminLoginUrl(String base) {
+        return baseUrlOrDefault(base) + "/api/admin/login";
+    }
+    public static String adminLogoutUrl(String base) {
+        return baseUrlOrDefault(base) + "/api/admin/logout";
+    }
+    public static String deleteSongUrl(String base, String id) {
+        return baseUrlOrDefault(base) + "/api/songs/" + encodeSegment(id);
+    }
     public static String likeUrl(String base, String id) {
         return baseUrlOrDefault(base) + "/api/songs/"
             + encodeSegment(id) + "/like";
@@ -278,7 +295,13 @@ public class SynSpace {
                 double created = num(s.get("created_at"), 0);
                 song.createdAt = created <= 0 ? 0
                     : (long) Math.min(created, (double) MAX_CREATED_AT);
+                song.singer = sanitizeText(str(s.get("singer")),
+                    MAX_SINGER_CHARS);
                 song.hasProject = Boolean.TRUE.equals(s.get("has_project"));
+                String ext = sanitizeText(str(s.get("project_ext")), 8)
+                    .toLowerCase(java.util.Locale.ROOT);
+                song.projectExt = ("sdpj".equals(ext) || "sdp".equals(ext))
+                    ? ext : (song.hasProject ? "sdpj" : "");
                 out.songs.add(song);
             }
         }
@@ -330,6 +353,32 @@ public class SynSpace {
         return null;
     }
 
+    /** POST /api/admin/login の {"token":...} を読む（無ければ空文字） */
+    @SuppressWarnings("unchecked")
+    public static String parseAdminToken(String json) {
+        try {
+            Object root = new Sde.JsonParser(json).parse();
+            if (root instanceof Map) {
+                String tok = str(((Map<String, Object>) root).get("token"));
+                // トークンは表示しない。制御文字・過大なものは捨てる
+                if (tok.length() > 512) return "";
+                for (int i = 0; i < tok.length(); i++) {
+                    char c = tok.charAt(i);
+                    if (c < 0x21 || c == 0x7F) return "";
+                }
+                return tok;
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
+    /** 管理ログインJSON（パスワードはそのまま送る。保存しない） */
+    public static String buildAdminLoginJson(String password) {
+        return "{\"password\":\"" + Sde.esc(password == null ? "" : password)
+            + "\"}";
+    }
+
     // ---------- 投稿JSON生成 ----------
 
     /** 制御文字を取り除く（Sde.esc が扱わない分を先に落とす） */
@@ -358,13 +407,19 @@ public class SynSpace {
      * 前半・中間・後半に分けている（buildPostJson はその組み立て）。
      */
     public static String postJsonPrefix(String title, String author) {
+        return postJsonPrefix(title, author, "");
+    }
+    public static String postJsonPrefix(String title, String author,
+                                        String singer) {
         return "{\"title\":\"" + Sde.esc(sanitizeText(title, 200))
             + "\",\"author\":\"" + Sde.esc(sanitizeText(author, 100))
+            + "\",\"singer\":\""
+            + Sde.esc(sanitizeText(singer, MAX_SINGER_CHARS))
             + "\",\"wav_base64\":\"";
     }
-    /** wav_base64 の後ろ（sdp がある場合は sdp_base64 の値の直前まで） */
+    /** wav_base64 の後ろ（プロジェクトがある場合は sdpj_base64 の直前まで） */
     public static String postJsonMiddle(boolean hasSdp) {
-        return hasSdp ? "\",\"sdp_base64\":\"" : "\"}";
+        return hasSdp ? "\",\"sdpj_base64\":\"" : "\"}";
     }
     /** sdp_base64 の後ろ */
     public static String postJsonSuffix() { return "\"}"; }
@@ -372,9 +427,14 @@ public class SynSpace {
     /** 投稿JSON全体（base64文字列が手元にある場合・テスト用） */
     public static String buildPostJson(String title, String author,
                                        String wavBase64, String sdpBase64) {
+        return buildPostJson(title, author, "", wavBase64, sdpBase64);
+    }
+    public static String buildPostJson(String title, String author,
+                                       String singer, String wavBase64,
+                                       String sdpBase64) {
         boolean hasSdp = sdpBase64 != null && !sdpBase64.isEmpty();
         StringBuilder sb = new StringBuilder();
-        sb.append(postJsonPrefix(title, author));
+        sb.append(postJsonPrefix(title, author, singer));
         sb.append(wavBase64 == null ? "" : wavBase64);
         sb.append(postJsonMiddle(hasSdp));
         if (hasSdp) sb.append(sdpBase64).append(postJsonSuffix());
@@ -391,7 +451,13 @@ public class SynSpace {
     public static long postJsonLength(String title, String author,
                                       long wavBytes, long sdpBytes)
             throws IOException {
-        long len = postJsonPrefix(title, author).getBytes("UTF-8").length
+        return postJsonLength(title, author, "", wavBytes, sdpBytes);
+    }
+    public static long postJsonLength(String title, String author,
+                                      String singer, long wavBytes,
+                                      long sdpBytes) throws IOException {
+        long len = postJsonPrefix(title, author, singer)
+            .getBytes("UTF-8").length
             + base64Length(wavBytes)
             + postJsonMiddle(sdpBytes > 0).getBytes("UTF-8").length;
         if (sdpBytes > 0)

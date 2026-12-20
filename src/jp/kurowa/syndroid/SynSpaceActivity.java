@@ -14,8 +14,10 @@ import java.util.*;
 /**
  * SynSpace画面: 作った歌を公開する広場。
  * サーバー（設定で変更可、デフォルト SynSpace.DEFAULT_BASE_URL）から
- * 曲一覧を取得し、WAV再生・いいね・.sdpプロジェクトを開く。
- * 投稿はエディターの「その他」タブから行う。
+ * 曲一覧を取得し、WAV再生・いいね・.sdpjプロジェクトを開く。
+ * 投稿はこの画面の投稿ボタン（自動保存/最近のプロジェクトを選んで
+ * エディター経由）か、エディターの「その他」タブから行う。
+ * 管理ログイン（パスワード）で投稿の削除もできる。
  */
 public class SynSpaceActivity extends Activity {
     final List<SynSpace.Song> songs = new ArrayList<SynSpace.Song>();
@@ -28,6 +30,8 @@ public class SynSpaceActivity extends Activity {
     TextView statusLabel;
     Button refreshBtn;
     Button moreBtn;
+    Button adminBtn;
+    String adminToken = null;  // 管理セッション（保存しない）
 
     MediaPlayer player;
     String playingId = null;      // 再生中（ダウンロード中含む）の曲id
@@ -64,9 +68,9 @@ public class SynSpaceActivity extends Activity {
         header.addView(title);
         TextView sub = new TextView(this);
         sub.setText(L("みんなが投稿した歌を聞ける広場です。"
-                + "投稿はエディターの「その他」タブからできます。",
+                + "「投稿」ボタンから自分の曲も投稿できます。",
             "A place to listen to songs everyone posted. "
-                + "Post yours from the editor's More tab."));
+                + "Use the Post button to share yours."));
         sub.setTextColor(0xFF6B5D43);
         sub.setTextSize(13);
         header.addView(sub);
@@ -94,6 +98,22 @@ public class SynSpaceActivity extends Activity {
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         setLp.leftMargin = dp(8);
         toolbar.addView(settingsBtn, setLp);
+        Button postBtn = flatButton(L("📮 投稿", "📮 Post"),
+            new View.OnClickListener() {
+                public void onClick(View v) { showPostChooser(); }
+            });
+        LinearLayout.LayoutParams postLp = new LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        postLp.leftMargin = dp(8);
+        toolbar.addView(postBtn, postLp);
+        adminBtn = flatButton(adminLabel(),
+            new View.OnClickListener() {
+                public void onClick(View v) { onAdminButton(); }
+            });
+        LinearLayout.LayoutParams adminLp = new LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        adminLp.leftMargin = dp(8);
+        toolbar.addView(adminBtn, adminLp);
         Button backBtn = flatButton(L("戻る", "Back"),
             new View.OnClickListener() {
                 public void onClick(View v) { finish(); }
@@ -271,10 +291,12 @@ public class SynSpaceActivity extends Activity {
 
         TextView meta = new TextView(this);
         String author = song.author.isEmpty()
-            ? L("名無し", "Anonymous") : song.author;
+            ? "anonymous" : song.author;
         long ms = song.createdAtMs();
-        meta.setText(author + (ms > 0
-            ? "  ·  " + fmt.format(new Date(ms)) : ""));
+        meta.setText(author
+            + (song.singer.isEmpty() ? ""
+                : "  ·  🎤 " + song.singer)
+            + (ms > 0 ? "  ·  " + fmt.format(new Date(ms)) : ""));
         meta.setMaxLines(1);
         meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
         meta.setTextSize(12);
@@ -321,6 +343,18 @@ public class SynSpaceActivity extends Activity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f);
             projLp.leftMargin = dp(8);
             row.addView(projBtn, projLp);
+        }
+        if (adminToken != null) {
+            Button delBtn = flatButton(L("🗑 削除", "🗑 Delete"),
+                new View.OnClickListener() {
+                    public void onClick(View v) { confirmDelete(song); }
+                });
+            delBtn.setTextColor(0xFFC62828);
+            LinearLayout.LayoutParams delLp =
+                new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            delLp.leftMargin = dp(8);
+            row.addView(delBtn, delLp);
         }
         card.addView(row);
 
@@ -539,7 +573,9 @@ public class SynSpaceActivity extends Activity {
                 // 壊れたプロジェクトでエディターを開かない
                 Sdp.parse(sdp);
                 File f = new File(getCacheDir(), "synspace-open-"
-                    + song.id.replaceAll("[^A-Za-z0-9._-]", "_") + ".sdp");
+                    + song.id.replaceAll("[^A-Za-z0-9._-]", "_")
+                    + (song.projectExt.isEmpty() ? ".sdpj"
+                        : "." + song.projectExt));
                 FileOutputStream out = new FileOutputStream(f);
                 out.write(sdp);
                 out.close();
@@ -567,6 +603,238 @@ public class SynSpaceActivity extends Activity {
                         "Could not open the project: ")
                         + (e.getMessage() != null ? e.getMessage()
                             : e.getClass().getSimpleName()));
+                } });
+            }
+        } }).start();
+    }
+
+    // ---------- 投稿（一覧画面から） ----------
+    /** 自動保存/最近のプロジェクトを選んでエディターで投稿ダイアログを開く */
+    void showPostChooser() {
+        final List<String> labels = new ArrayList<String>();
+        final List<Runnable> actions = new ArrayList<Runnable>();
+        final File autosave = AppUi.autosaveFile(this);
+        AutoSave.Data autoData = AppUi.readAutosave(this);
+        if (autosave.exists() && AutoSave.worthRestoring(autoData)) {
+            String name = autoData.project.name;
+            labels.add(L("編集中の曲（自動保存）", "Current song (autosave)")
+                + (name.isEmpty() ? "" : ": " + name));
+            actions.add(new Runnable() { public void run() {
+                openEditorForPost(autosave.getAbsolutePath(), true);
+            } });
+        }
+        for (final RecentProjects.Entry e : AppUi.loadRecent(this)) {
+            labels.add(L("最近: ", "Recent: ") + e.name);
+            actions.add(new Runnable() { public void run() {
+                openRecentForPost(e);
+            } });
+        }
+        if (labels.isEmpty()) {
+            AppToast.show(this, L(
+                "投稿できるプロジェクトがありません。先にエディターで曲を作ってください",
+                "No project to post yet. Make a song in the editor first"));
+            return;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle(L("📮 SynSpaceに投稿", "📮 Post to SynSpace"))
+            .setItems(labels.toArray(new String[0]),
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int which) {
+                        actions.get(which).run();
+                    }
+                })
+            .setNegativeButton(L("キャンセル", "Cancel"), null)
+            .show();
+    }
+
+    void openEditorForPost(String path, boolean autosaveRestore) {
+        stopPlayer();
+        Intent intent = new Intent(this, NoteEditActivity.class);
+        intent.putExtra("sdpFile", path);
+        intent.putExtra("autosaveRestore", autosaveRestore);
+        intent.putExtra("postSynSpace", true);
+        startActivity(intent);
+        overridePendingTransition(resId("anim", "slide_in_right"),
+            resId("anim", "slide_out_left"));
+    }
+
+    void openRecentForPost(final RecentProjects.Entry e) {
+        new Thread(new Runnable() { public void run() {
+            try {
+                android.net.Uri uri = android.net.Uri.parse(e.uri);
+                InputStream in = getContentResolver().openInputStream(uri);
+                if (in == null) throw new IOException("open failed");
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[65536]; int n; long total = 0;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > 64L * 1024 * 1024)
+                        throw new IOException("too large");
+                    bos.write(buf, 0, n);
+                }
+                in.close();
+                byte[] bytes = bos.toByteArray();
+                Sdp.parse(bytes);  // 壊れたプロジェクトは開かない
+                File f = new File(getCacheDir(), "synspace-post.sdpj");
+                FileOutputStream out = new FileOutputStream(f);
+                out.write(bytes); out.close();
+                final String path = f.getAbsolutePath();
+                runOnUiThread(new Runnable() { public void run() {
+                    if (!destroyed) openEditorForPost(path, false);
+                } });
+            } catch (final Exception ex) {
+                runOnUiThread(new Runnable() { public void run() {
+                    if (destroyed) return;
+                    AppToast.showError(SynSpaceActivity.this, L(
+                        "プロジェクトを開けませんでした: ",
+                        "Could not open the project: ")
+                        + (ex.getMessage() != null ? ex.getMessage()
+                            : ex.getClass().getSimpleName()));
+                } });
+            }
+        } }).start();
+    }
+
+    // ---------- 管理ログイン ----------
+    String adminLabel() {
+        return adminToken != null
+            ? L("🔓 管理中", "🔓 Admin")
+            : L("🔐 管理", "🔐 Admin");
+    }
+    void refreshAdminButton() {
+        if (adminBtn != null) adminBtn.setText(adminLabel());
+    }
+
+    void onAdminButton() {
+        if (adminToken != null) {
+            new AlertDialog.Builder(this)
+                .setTitle(L("管理モード", "Admin mode"))
+                .setMessage(L("管理者としてログイン中です。"
+                        + "各曲の「削除」ボタンで投稿を削除できます。",
+                    "You are logged in as admin. "
+                        + "Use each song's Delete button to remove posts."))
+                .setPositiveButton(L("ログアウト", "Log out"),
+                    new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) {
+                            final String token = adminToken;
+                            adminToken = null;
+                            refreshAdminButton();
+                            renderList();
+                            new Thread(new Runnable() {
+                                public void run() {
+                                    SynSpaceUi.adminLogout(
+                                        SynSpaceActivity.this, token);
+                                }
+                            }).start();
+                            AppToast.show(SynSpaceActivity.this,
+                                L("ログアウトしました", "Logged out"));
+                        }
+                    })
+                .setNegativeButton(L("閉じる", "Close"), null)
+                .show();
+            return;
+        }
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), dp(8));
+        TextView label = new TextView(this);
+        label.setText(L("管理パスワード", "Admin password"));
+        form.addView(label);
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+            | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        form.addView(input);
+        new AlertDialog.Builder(this)
+            .setTitle(L("🔐 管理ログイン", "🔐 Admin Login"))
+            .setView(form)
+            .setPositiveButton(L("ログイン", "Log in"),
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        adminLogin(input.getText().toString());
+                    }
+                })
+            .setNegativeButton(L("キャンセル", "Cancel"), null)
+            .show();
+    }
+
+    void adminLogin(final String password) {
+        if (password.isEmpty()) {
+            AppToast.showError(this, L("パスワードを入力してください",
+                "Enter the password"));
+            return;
+        }
+        AppToast.show(this, L("ログインしています…", "Logging in…"));
+        new Thread(new Runnable() { public void run() {
+            try {
+                final String token =
+                    SynSpaceUi.adminLogin(SynSpaceActivity.this, password);
+                runOnUiThread(new Runnable() { public void run() {
+                    if (destroyed) return;
+                    adminToken = token;
+                    refreshAdminButton();
+                    renderList();
+                    AppToast.show(SynSpaceActivity.this, L(
+                        "管理モードになりました。各曲を削除できます",
+                        "Admin mode on. You can delete songs"));
+                } });
+            } catch (final Exception e) {
+                runOnUiThread(new Runnable() { public void run() {
+                    if (destroyed) return;
+                    AppToast.showError(SynSpaceActivity.this, L(
+                        "管理ログインに失敗しました: ",
+                        "Admin login failed: ")
+                        + (e.getMessage() != null ? e.getMessage()
+                            : e.getClass().getSimpleName()));
+                } });
+            }
+        } }).start();
+    }
+
+    void confirmDelete(final SynSpace.Song song) {
+        new AlertDialog.Builder(this)
+            .setTitle(L("投稿を削除", "Delete post"))
+            .setMessage(L("「", "\"") + song.title + L(
+                "」を削除しますか？元に戻せません。",
+                "\" will be deleted. This cannot be undone."))
+            .setPositiveButton(L("削除", "Delete"),
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        deleteSong(song);
+                    }
+                })
+            .setNegativeButton(L("キャンセル", "Cancel"), null)
+            .show();
+    }
+
+    void deleteSong(final SynSpace.Song song) {
+        final String token = adminToken;
+        if (token == null) return;
+        new Thread(new Runnable() { public void run() {
+            try {
+                SynSpaceUi.adminDeleteSong(
+                    SynSpaceActivity.this, song.id, token);
+                runOnUiThread(new Runnable() { public void run() {
+                    if (destroyed) return;
+                    songs.remove(song);
+                    if (total > 0) total--;
+                    renderList();
+                    AppToast.show(SynSpaceActivity.this,
+                        L("削除しました", "Deleted"));
+                } });
+            } catch (final Exception e) {
+                runOnUiThread(new Runnable() { public void run() {
+                    if (destroyed) return;
+                    String msg = e.getMessage() != null ? e.getMessage() : "";
+                    if (msg.indexOf("401") >= 0 || msg.indexOf("403") >= 0) {
+                        adminToken = null;
+                        refreshAdminButton();
+                        renderList();
+                    }
+                    AppToast.showError(SynSpaceActivity.this, L(
+                        "削除できませんでした: ", "Could not delete: ")
+                        + (msg.isEmpty()
+                            ? e.getClass().getSimpleName() : msg));
                 } });
             }
         } }).start();

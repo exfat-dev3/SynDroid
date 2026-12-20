@@ -19,10 +19,13 @@ public class Sde {
 
     public static final String BUILTIN_ID = "lisyn-builtin";
     public static final String TSURU_ID = "tsuru-builtin";
+    public static final String FSYN_ID = "fsyn-builtin";
 
     public boolean isTsuru() { return TSURU_ID.equals(id); }
+    public boolean isFsyn() { return FSYN_ID.equals(id); }
     public boolean isBuiltin() {
-        return BUILTIN_ID.equals(id) || TSURU_ID.equals(id);
+        return BUILTIN_ID.equals(id) || TSURU_ID.equals(id)
+            || FSYN_ID.equals(id);
     }
 
     public static Sde builtin() {
@@ -41,6 +44,17 @@ public class Sde {
         s.author = "SynDroid"; s.type = "tsuru";
         s.description = "WORLD方式エンジン。tsuru (MIT, delta-kimigatame) の"
             + "標準エンジン構成に基づく純Java実装。";
+        s.params = new Params();
+        return s;
+    }
+
+    /** 第三の内蔵エンジン: 速さ優先のFSynEngine（デフォルトはFave） */
+    public static Sde builtinFsyn() {
+        Sde s = new Sde();
+        s.id = FSYN_ID; s.name = "FSynEngine"; s.version = "1.0";
+        s.author = "SynDroid"; s.type = "fsyn";
+        s.description = "速さ優先エンジン。解析結果キャッシュ＋軽量合成で"
+            + "高速に、フォルマント保持で音質を確保する純Java実装。";
         s.params = new Params();
         return s;
     }

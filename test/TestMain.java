@@ -1476,40 +1476,43 @@ public class TestMain {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
             // v1.3.7 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 27 && notes.get(0).version.equals("2.2.2")
-                && notes.get(1).version.equals("2.2.1")
-                && notes.get(2).version.equals("2.2.0")
-                && notes.get(3).version.equals("2.1.1")
-                && notes.get(4).version.equals("2.1.0")
-                && notes.get(5).version.equals("2.0.2")
-                && notes.get(6).version.equals("2.0.1")
-                && notes.get(7).version.equals("2.0.0")
-                && notes.get(8).version.equals("1.4.0-beta.7")
-                && notes.get(9).version.equals("1.4.0-beta.6")
-                && notes.get(10).version.equals("1.4.0-beta.5")
-                && notes.get(11).version.equals("1.4.0-beta.4")
-                && notes.get(12).version.equals("1.4.0-beta.3")
-                && notes.get(13).version.equals("1.4.0-beta.2")
-                && notes.get(14).version.equals("1.4.0-beta.1")
-                && notes.get(15).version.equals("1.3.7")
-                && notes.get(16).version.equals("1.3.6")
-                && notes.get(17).version.equals("1.3.5")
-                && notes.get(18).version.equals("1.3.4")
-                && notes.get(19).version.equals("1.3.3")
-                && notes.get(20).version.equals("1.3.2")
-                && notes.get(21).version.equals("1.3.1")
-                && notes.get(22).version.equals("1.3")
-                && notes.get(23).version.equals("1.2.1")
-                && notes.get(24).version.equals("1.2")
-                && notes.get(25).version.equals("1.1-pre")
-                && notes.get(26).version.equals("1.0")
-                && !notes.get(3).ja.isEmpty() && !notes.get(3).en.isEmpty()
-                && !notes.get(6).ja.isEmpty() && !notes.get(6).en.isEmpty(),
+                notes.size() == 28 && notes.get(0).version.equals("2.3.0")
+                && notes.get(1).version.equals("2.2.2")
+                && notes.get(2).version.equals("2.2.1")
+                && notes.get(3).version.equals("2.2.0")
+                && notes.get(4).version.equals("2.1.1")
+                && notes.get(5).version.equals("2.1.0")
+                && notes.get(6).version.equals("2.0.2")
+                && notes.get(7).version.equals("2.0.1")
+                && notes.get(8).version.equals("2.0.0")
+                && notes.get(9).version.equals("1.4.0-beta.7")
+                && notes.get(10).version.equals("1.4.0-beta.6")
+                && notes.get(11).version.equals("1.4.0-beta.5")
+                && notes.get(12).version.equals("1.4.0-beta.4")
+                && notes.get(13).version.equals("1.4.0-beta.3")
+                && notes.get(14).version.equals("1.4.0-beta.2")
+                && notes.get(15).version.equals("1.4.0-beta.1")
+                && notes.get(16).version.equals("1.3.7")
+                && notes.get(17).version.equals("1.3.6")
+                && notes.get(18).version.equals("1.3.5")
+                && notes.get(19).version.equals("1.3.4")
+                && notes.get(20).version.equals("1.3.3")
+                && notes.get(21).version.equals("1.3.2")
+                && notes.get(22).version.equals("1.3.1")
+                && notes.get(23).version.equals("1.3")
+                && notes.get(24).version.equals("1.2.1")
+                && notes.get(25).version.equals("1.2")
+                && notes.get(26).version.equals("1.1-pre")
+                && notes.get(27).version.equals("1.0")
+                && !notes.get(4).ja.isEmpty() && !notes.get(4).en.isEmpty()
+                && !notes.get(7).ja.isEmpty() && !notes.get(7).en.isEmpty(),
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("2.2.2")
-                && ReleaseNotes.VERSION_CODE == 41
+                && ReleaseNotes.VERSION_NAME.equals("2.3.0")
+                && ReleaseNotes.VERSION_CODE == 42
+                && ReleaseNotes.text(false).contains("v2.3.0")
+                && ReleaseNotes.text(false).contains("v2.2.2")
                 && ReleaseNotes.text(false).contains("v2.2.1")
                 && ReleaseNotes.text(false).contains("v2.2.0")
                 && ReleaseNotes.text(false).contains("v2.1.1")
@@ -2771,13 +2774,15 @@ public class TestMain {
                 "題\"名\n改行", "作\\者", "QUJD", "REVG");
             check("synspace-post-json",
                 ("{\"title\":\"題\\\"名 改行\",\"author\":\"作\\\\者\","
-                    + "\"wav_base64\":\"QUJD\",\"sdp_base64\":\"REVG\"}")
+                    + "\"singer\":\"\",\"wav_base64\":\"QUJD\","
+                    + "\"sdpj_base64\":\"REVG\"}")
                     .equals(postJson),
                 postJson);
             String postJsonNoSdp = SynSpace.buildPostJson(
                 "t", "a", "QUJD", null);
             check("synspace-post-json-no-sdp",
-                "{\"title\":\"t\",\"author\":\"a\",\"wav_base64\":\"QUJD\"}"
+                ("{\"title\":\"t\",\"author\":\"a\",\"singer\":\"\","
+                    + "\"wav_base64\":\"QUJD\"}")
                     .equals(postJsonNoSdp)
                 && SynSpace.postJsonLength("t", "a", 3, 0)
                     == postJsonNoSdp.getBytes("UTF-8").length
@@ -2898,6 +2903,110 @@ public class TestMain {
                 && SynSpace.deserializeLiked("").isEmpty()
                 && SynSpace.deserializeLiked(null).isEmpty(),
                 SynSpace.serializeLiked(liked));
+
+            // v2.3.0: singer/project_ext 解析、anonymous、投稿JSON、admin
+            SynSpace.SongList v230 = SynSpace.parseSongs(
+                "{\"songs\":[{\"id\":\"x1\",\"title\":\"t\","
+                + "\"author\":\"anonymous\",\"singer\":\"重音テト\","
+                + "\"has_project\":true,\"project_ext\":\"sdpj\"},"
+                + "{\"id\":\"x2\",\"title\":\"old\",\"author\":\"\","
+                + "\"has_project\":true,\"project_ext\":\"sdp\"},"
+                + "{\"id\":\"x3\",\"title\":\"bad\","
+                + "\"project_ext\":\"exe\"}],\"total\":3}");
+            check("synspace-v230-parse",
+                v230.songs.size() == 3
+                && "anonymous".equals(v230.songs.get(0).author)
+                && "重音テト".equals(v230.songs.get(0).singer)
+                && "sdpj".equals(v230.songs.get(0).projectExt)
+                && "sdp".equals(v230.songs.get(1).projectExt)
+                && v230.songs.get(1).singer.isEmpty()
+                && v230.songs.get(2).projectExt.isEmpty(),
+                v230.songs.size() + " songs");
+            String postJson230 = SynSpace.buildPostJson("曲", "", "音源A",
+                "QUJD", "REVG");
+            check("synspace-v230-post-json",
+                postJson230.contains("\"author\":\"\"")
+                && postJson230.contains("\"singer\":\"音源A\"")
+                && postJson230.contains("\"sdpj_base64\":\"REVG\"")
+                && SynSpace.postJsonLength("曲", "", "音源A", 3, 3)
+                    == postJson230.getBytes("UTF-8").length,
+                postJson230);
+            check("synspace-v230-admin",
+                "tok123".equals(SynSpace.parseAdminToken(
+                    "{\"token\":\"tok123\",\"expires_at\":1}"))
+                && SynSpace.parseAdminToken("{\"token\":\"a b\"}")
+                    .isEmpty()
+                && SynSpace.parseAdminToken("{}").isEmpty()
+                && SynSpace.buildAdminLoginJson("p\"w")
+                    .contains("p\\\"w")
+                && SynSpace.adminLoginUrl("").endsWith("/api/admin/login")
+                && SynSpace.deleteSongUrl("", "a/b")
+                    .endsWith("/api/songs/a%2Fb"),
+                "");
+            // FSynEngine: 合成・ピッチ・速度（Fave比較）
+            {
+                double[] seg = new double[FaveEngine.SR / 2];
+                for (int i = 0; i < seg.length; i++) {
+                    double ph = 2 * Math.PI * 261.63 * i / FaveEngine.SR;
+                    seg[i] = 0.5 * Math.sin(ph) + 0.25 * Math.sin(2 * ph)
+                        + 0.12 * Math.sin(3 * ph);
+                }
+                FaveEngine.Frq frq230 = FaveEngine.analyzeYin(seg);
+                Params pp = new Params();
+                FaveEngine.F0Curve curve = new FaveEngine.F0Curve() {
+                    public double at(double sec) { return 329.63; }
+                };
+                double[] out230 = FSynEngine.render(seg, frq230, pp, 500, 60,
+                    120, curve);
+                double rms = 0;
+                for (double v : out230) rms += v * v;
+                rms = Math.sqrt(rms / Math.max(1, out230.length));
+                double est = FaveEngine.analyzeYin(out230).avg;
+                check("fsyn-render",
+                    out230.length > FaveEngine.SR / 4 && rms > 0.03
+                    && Math.abs(1200 * Math.log(est / 329.63)
+                        / Math.log(2)) < 100,
+                    "len=" + out230.length + " rms=" + rms + " est=" + est);
+                // 速度: ウォームアップ後に10回ずつ
+                for (int i = 0; i < 3; i++) {
+                    FSynEngine.render(seg, frq230, pp, 500, 60, 120, curve);
+                    FaveEngine.render(seg, frq230, pp, 500, 60, 120, curve);
+                }
+                long t0 = System.nanoTime();
+                for (int i = 0; i < 10; i++)
+                    FSynEngine.render(seg, frq230, pp, 500, 60, 120, curve);
+                long fsynMs = (System.nanoTime() - t0) / 1000000;
+                t0 = System.nanoTime();
+                for (int i = 0; i < 10; i++)
+                    FaveEngine.render(seg, frq230, pp, 500, 60, 120, curve);
+                long faveMs = (System.nanoTime() - t0) / 1000000;
+                System.out.println("FSynEngine speed: fsyn=" + fsynMs
+                    + "ms fave=" + faveMs + "ms (10 renders)");
+                check("fsyn-speed", fsynMs <= faveMs * 2 + 50,
+                    "fsyn=" + fsynMs + " fave=" + faveMs);
+                // フラグ付きでも落ちない
+                double[] flagged = FSynEngine.render(seg, frq230,
+                    pp.withFlags("g-20B70O50T30S40b20H60t10P80w50s50"),
+                    500, 60, 120, curve);
+                check("fsyn-flags", flagged.length > 0, "");
+            check("zoom-wheel-factor",
+                ZoomMath.wheelFactor(-1) > 1.0
+                && ZoomMath.wheelFactor(1) < 1.0
+                && Math.abs(ZoomMath.wheelFactor(-1)
+                    * ZoomMath.wheelFactor(1) - 1.0) < 1e-9
+                && ZoomMath.wheelFactor(Double.NaN) == 1.0
+                && ZoomMath.wheelFactor(0) == 1.0,
+                String.valueOf(ZoomMath.wheelFactor(-1)));
+                // エンジンID往復（.sdpj）
+                Sdp.ProjectData proj230 = new Sdp.ProjectData();
+                proj230.engineId = Sde.FSYN_ID;
+                Sdp.ProjectData back230 = Sdp.parse(Sdp.toZip(proj230));
+                check("fsyn-engine-id",
+                    Sde.FSYN_ID.equals(back230.engineId)
+                    && Sde.builtinFsyn().isBuiltin()
+                    && Sde.builtinFsyn().isFsyn(),
+                    back230.engineId);
+            }
         } catch (Exception e) {
             check("synspace-tests", false, String.valueOf(e));
         }

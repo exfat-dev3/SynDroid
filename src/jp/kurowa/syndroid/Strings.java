@@ -285,7 +285,7 @@ public class Strings {
                 + "ファイルメニューから音源ZIPや .sde エンジンを読み込めます。\n"
                 + "設定メニューで日本語 / English を切り替えられます。\n"
                 + "ノートをダブルタップすると歌詞候補から選べます。" + "\n"
-                + "プロジェクトはファイルメニューから .sdp 形式で保存・読込できます。" + "\n"
+                + "プロジェクトはファイルメニューから .sdpj 形式で保存・読込できます。" + "\n"
                 + "隣り合うノート間はポルタメントで滑らかにつながり、実効ピッチカーブがロール上に線で表示されます。\n"
                 + "連続音/単独音の優先はツールメニューやプロジェクト設定で切り替えられます。"
                 + "編集メニューの「歌詞一括変更」で歌詞をまとめて流し込めます。"
@@ -294,13 +294,14 @@ public class Strings {
                 + "ツールバーでノート/選択（矩形選択・コピペ）/ピッチペン（ロール上をなぞってベンド描画）/消しゴムを切り替えられます。" + "\n"
                 + "USTファイルの読み込み・書き出しに対応しています。" + "\n"
                 + "シンガーメーカーβではマイク録音から音源（oto.ini自動生成）を作れます。" + "\n"
-                + "保存／読み込みした .sdp はスタート画面の「最近使ったプロジェクト」から開けます。"
+                + "保存／読み込みした .sdpj はスタート画面の「最近使ったプロジェクト」から開けます。"
                 + "変更履歴はヘルプの「リリースノート」で見られます。";
             infoBody = "UTAU音源で歌うAndroidアプリ。\n"
                 + "内蔵エンジン LiSyn は tsuru の Fave (MIT License, delta-kimigatame) の移植です（デフォルト）。\n"
                 + "第二の内蔵エンジン TSURU は、tsuru の標準エンジン構成に基づくWORLD方式"
                 + "（F0・スペクトル包絡・非周期性指標によるボコーダ合成、WORLD: Masanori Morise）の純Java実装です。\n"
-                + "エンジンは .sde ファイルで追加できます（type: lisyn、パラメータはTSURUにも適用可）。";
+                + "第三の内蔵エンジン FSynEngine は速さ優先（解析キャッシュ＋軽量合成、フォルマント保持）です。\n"
+                + "エンジンは .sde ファイルで追加できます（type: lisyn、パラメータはTSURU/FSynEngineにも適用可）。";
             propsTitle = "ノートプロパティ"; pitch = "音程";
             lengthBeats = "長さ（拍）"; flagsHint2 = "例 g-20B70";
             intensity = "音量/強さ"; modulation = "モジュレーション";
@@ -319,8 +320,8 @@ public class Strings {
             devCleared = "Undo履歴とキャッシュをクリアしました";
             devTesting = "エンジンテスト中…";
             devTestGui = "エンジンテストGUI";
-            saveProject = "プロジェクトを保存（.sdp）";
-            openProject = "プロジェクトを開く（.sdp）";
+            saveProject = "プロジェクトを保存（.sdpj）";
+            openProject = "プロジェクトを開く（.sdpj）";
             projectSettings = "プロジェクト設定…";
             backToStart = "スタート画面へ戻る";
             projectName = "プロジェクト名"; singer = "シンガー";
@@ -374,7 +375,7 @@ public class Strings {
             sdeParamsApplied = ".sdeのパラメータをTSURUに適用しました";
             engineCore = "エンジン";
             recentProjects = "最近使ったプロジェクト";
-            recentEmpty = "まだありません。.sdp を保存／読み込みするとここに出ます。";
+            recentEmpty = "まだありません。.sdpj を保存／読み込みするとここに出ます。";
             releaseNotes = "リリースノート";
             whatsNew = "新機能";
             experimental = "試験運用機能";
@@ -447,7 +448,7 @@ public class Strings {
                 + "Load a voicebank ZIP or .sde engine from the File menu.\n"
                 + "Switch 日本語 / English from the Settings menu.\n"
                 + "Double-tap a note to pick its lyric from candidates.\n"
-                + "Save/load projects as .sdp from the File menu.\n"
+                + "Save/load projects as .sdpj from the File menu.\n"
                 + "Adjacent notes connect with portamento; the effective pitch curve is drawn on the roll.\n"
                 + "Switch VCV/CV alias priority from the Tools menu or Project Settings. "
                 + "Use Edit > Bulk Lyrics to pour lyrics into notes. "
@@ -456,7 +457,7 @@ public class Strings {
                 + "Switch tools (Note / Select with copy-paste / Pitch Pen / Eraser) in the toolbar.\n"
                 + "UST import/export is supported.\n"
                 + "Singer Maker β records a voicebank with the microphone (auto oto.ini).\n"
-                + "Saved/opened .sdp files appear under Recent Projects on the start page. "
+                + "Saved/opened .sdpj files appear under Recent Projects on the start page. "
                 + "See Help > Release Notes for the changelog.";
             infoBody = "An Android app that sings with UTAU voicebanks.\n"
                 + "The built-in LiSyn engine is a port of tsuru's Fave "
@@ -464,8 +465,10 @@ public class Strings {
                 + "The second built-in engine, TSURU, is a pure-Java WORLD-style "
                 + "vocoder (F0 / spectral envelope / aperiodicity; WORLD by "
                 + "Masanori Morise) based on tsuru's standard engine.\n"
+                + "The third built-in engine, FSynEngine, is speed-first "
+                + "(analysis cache + lightweight synthesis, formant-preserving).\n"
                 + "Engines can be added as .sde files (type: lisyn; "
-                + "their parameters can also be applied to TSURU).";
+                + "their parameters can also be applied to TSURU/FSynEngine).";
             propsTitle = "Note Properties"; pitch = "Pitch";
             lengthBeats = "Length (beats)"; flagsHint2 = "e.g. g-20B70";
             intensity = "Intensity"; modulation = "Modulation";
@@ -484,8 +487,8 @@ public class Strings {
             devCleared = "Undo history and cache cleared";
             devTesting = "Running engine test…";
             devTestGui = "Engine Test GUI";
-            saveProject = "Save Project (.sdp)";
-            openProject = "Open Project (.sdp)";
+            saveProject = "Save Project (.sdpj)";
+            openProject = "Open Project (.sdpj)";
             projectSettings = "Project Settings…";
             backToStart = "Back to Start Page";
             projectName = "Project Name"; singer = "Singer";
@@ -539,7 +542,7 @@ public class Strings {
             sdeParamsApplied = "Applied .sde parameters to TSURU";
             engineCore = "Engine";
             recentProjects = "Recent Projects";
-            recentEmpty = "Nothing here yet. Save or open a .sdp and it will show up.";
+            recentEmpty = "Nothing here yet. Save or open a .sdpj and it will show up.";
             releaseNotes = "Release Notes";
             whatsNew = "What's New";
             experimental = "Experimental Features";

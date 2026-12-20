@@ -6,7 +6,7 @@ import java.util.*;
 import java.util.zip.*;
 
 /**
- * .sdp プロジェクトファイル: ZIPパッケージ（project.json 必須）。
+ * .sdpj プロジェクトファイル: ZIPパッケージ（project.json 必須）。
  * 形式の詳細は SDP_FORMAT.md。Android依存なし（デスクトップテスト対象）。
  */
 public class Sdp {
@@ -31,7 +31,7 @@ public class Sdp {
         public int beatsPerBar = 4;
         public String singerId = "builtin", singerName = "";
         public String engineId = Sde.BUILTIN_ID;
-        // .sdp由来でシンガー/エンジンが明示されているか。MIDI/UST/USTX
+        // .sdpj由来でシンガー/エンジンが明示されているか。MIDI/UST/USTX
         // 読み込みでは false のままとなり、現在のシンガーを維持する
         // （勝手に内蔵ボイスへ切り替えないため）。
         public boolean singerSpecified = false;
@@ -49,7 +49,7 @@ public class Sdp {
         zos.write(toJson(p).getBytes(Charset.forName("UTF-8")));
         zos.closeEntry();
         zos.putNextEntry(new ZipEntry("README.txt"));
-        zos.write((p.name + "\n\nSynDroid project (.sdp)\n")
+        zos.write((p.name + "\n\nSynDroid project (.sdpj)\n")
             .getBytes(Charset.forName("UTF-8")));
         zos.closeEntry();
         zos.close();

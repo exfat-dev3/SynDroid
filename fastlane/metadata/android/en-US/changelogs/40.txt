@@ -1,0 +1,1 @@
+Fixed SynSpace connectivity: when the default server cannot be reached (e.g. Waydroid on the same PC), the app now falls back to the same-PC address. Manually set URLs are used as-is.

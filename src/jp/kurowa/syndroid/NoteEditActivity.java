@@ -408,16 +408,57 @@ public class NoteEditActivity extends Activity {
     final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     final Runnable timeUpdater = new Runnable() {
         public void run() {
-            if (playing && !scrubbing) {
-                playheadBeat = playSamplePos / (double)FaveEngine.SR * activeBpm / 60.0;
-                followPlayhead();
-            }
             updateTimeLabel();
-            if (roll != null) roll.invalidate();
-            if (bendLane != null) bendLane.invalidate();
             if (playing) handler.postDelayed(this, 50);
         }
     };
+    // なめらか再生ヘッド: フレームごとに補間してカクつきをなくす。
+    // playSamplePos は書き込み単位で階段状に進むため、実時間で
+    // 外挿しつつ実位置へ少しずつ寄せる（シーク/ループ時は即座に合わせる）。
+    double smoothBeat = -1;
+    long lastFrameNs = 0;
+    boolean frameLoopOn = false;
+    final Choreographer.FrameCallback frameCallback =
+        new Choreographer.FrameCallback() {
+            public void doFrame(long frameTimeNs) {
+                if (!playing) {
+                    frameLoopOn = false;
+                    lastFrameNs = 0;
+                    if (roll != null) roll.invalidate();
+                    if (bendLane != null) bendLane.invalidate();
+                    return;
+                }
+                if (!scrubbing) {
+                    double target = playSamplePos / (double) FaveEngine.SR
+                        * activeBpm / 60.0;
+                    double dt = lastFrameNs == 0 ? 0
+                        : Math.min(0.1, (frameTimeNs - lastFrameNs) / 1e9);
+                    if (smoothBeat < 0 || Math.abs(target - smoothBeat) > 1.0) {
+                        smoothBeat = target;  // 開始・シーク・ループ
+                    } else {
+                        // 実時間で進め、実位置との差をなめらかに詰める
+                        smoothBeat += activeBpm / 60.0 * dt;
+                        smoothBeat += (target - smoothBeat)
+                            * Math.min(1.0, dt * 6.0);
+                        if (smoothBeat < 0) smoothBeat = 0;
+                    }
+                    playheadBeat = smoothBeat;
+                    followPlayhead(dt);
+                }
+                lastFrameNs = frameTimeNs;
+                if (roll != null) roll.invalidate();
+                if (bendLane != null) bendLane.invalidate();
+                Choreographer.getInstance().postFrameCallback(this);
+            }
+        };
+    void startFrameLoop() {
+        smoothBeat = -1;
+        lastFrameNs = 0;
+        if (!frameLoopOn) {
+            frameLoopOn = true;
+            Choreographer.getInstance().postFrameCallback(frameCallback);
+        }
+    }
     void updateTimeLabel() {
         if (timeLabel == null) return;
         double sec = playing && !scrubbing
@@ -425,23 +466,39 @@ public class NoteEditActivity extends Activity {
             : playheadBeat * 60.0 / bpm();
         timeLabel.setText(formatTime(sec));
     }
-    /** 再生ヘッドが画面外に出たらページ送りで追従（手動スクロール直後は待つ） */
-    void followPlayhead() {
+    /** 再生ヘッド追従スクロール（なめらかに補間。手動スクロール直後は待つ） */
+    void followPlayhead(double dt) {
         if (roll == null) return;
-        if (headCenter && playing) {
-            roll.beatOffset = Math.max(0,
-                playheadBeat - roll.visibleBeats() / 2);
-            return;
-        }
-        if (System.currentTimeMillis() - manualScrollAt < 3000) return;
         double vb = roll.visibleBeats();
-        if (playheadBeat >= roll.beatOffset + vb || playheadBeat < roll.beatOffset) {
-            roll.beatOffset = Math.floor(playheadBeat / vb) * vb;
+        double desired;
+        if (headCenter && playing) {
+            desired = Math.max(0, playheadBeat - vb / 2);
+        } else {
+            if (System.currentTimeMillis() - manualScrollAt < 3000) return;
+            if (playheadBeat < roll.beatOffset
+                    || playheadBeat >= roll.beatOffset + vb) {
+                desired = Math.floor(playheadBeat / vb) * vb;
+            } else if (playheadBeat > roll.beatOffset + vb * 0.85) {
+                // 右端に近づいたら少しずつ先送りしてヘッドを見失わない
+                desired = playheadBeat - vb * 0.85;
+            } else {
+                return;
+            }
         }
+        double diff = desired - roll.beatOffset;
+        if (Math.abs(diff) > vb) {
+            roll.beatOffset = desired;  // 大きく離れたら即座に合わせる
+        } else {
+            roll.beatOffset += diff * Math.min(1.0, dt * 8.0);
+            if (Math.abs(desired - roll.beatOffset) < 0.001)
+                roll.beatOffset = desired;
+        }
+        if (roll.beatOffset < 0) roll.beatOffset = 0;
     }
     /** ヘッドを指定拍へ移動。再生中ならその位置から再生し直す。 */
     void seekToBeat(double beat) {
         playheadBeat = Math.max(0, beat);
+        smoothBeat = playheadBeat;
         double b = playing ? activeBpm : bpm();
         playSamplePos = (int)Math.round(playheadBeat * 60.0 / b * FaveEngine.SR);
         if (playing) {
@@ -463,6 +520,7 @@ public class NoteEditActivity extends Activity {
     boolean lyricRomaji = false;   // 歌詞変換モード: false=Normal, true=a→あ
     double snapGrid = 0.25;        // スナップ単位（拍）: 1 / 0.5 / 0.25 / 0=なし
     boolean autosaveRestorePending = false;  // 自動保存からの復元中
+    boolean autoPostSynSpace = false;  // 一覧画面から投稿（読込後に投稿ダイアログ）
     volatile int lastMissingCount = 0;  // 直近レンダリングで無音になったノート数
     Params pendingSdeParams;       // 開発者GUIから.sde書き出しへ渡す値
     final Map<String,double[]> builtinCache = new HashMap<String,double[]>();
@@ -501,6 +559,8 @@ public class NoteEditActivity extends Activity {
         String sdpFile = intent != null ? intent.getStringExtra("sdpFile") : null;
         autosaveRestorePending = intent != null
             && intent.getBooleanExtra("autosaveRestore", false);
+        autoPostSynSpace = intent != null
+            && intent.getBooleanExtra("postSynSpace", false);
         if (sdpFile != null) {
             loadSdpFile(new File(sdpFile));
         } else {
@@ -635,7 +695,7 @@ public class NoteEditActivity extends Activity {
             }
         } }).start();
     }
-    // ---------- .sdp プロジェクト ----------
+    // ---------- .sdpj プロジェクト ----------
     /** 合成時間の上限（異常な拍位置・長さで巨大確保しない） */
     void checkRenderDuration(double totalBeat, double bpm)
             throws IOException {
@@ -785,6 +845,13 @@ public class NoteEditActivity extends Activity {
                     } else {
                         setStatus(Strings.ustImported(p.notes.size())
                             + " / " + p.name);
+                    }
+                    if (autoPostSynSpace) {
+                        autoPostSynSpace = false;
+                        // 音源の読み込みを少し待ってから投稿ダイアログ
+                        handler.postDelayed(new Runnable() {
+                            public void run() { showSynSpacePostDialog(); }
+                        }, 600);
                     }
                 } });
             } catch (final Exception e) {
@@ -1846,7 +1913,7 @@ public class NoteEditActivity extends Activity {
             beta.add(0, 3006, 6, L("拍子を選ぶ…", "Time Signature…"));
             beta.add(0, 3007, 7, L("ノート色分け…", "Note Coloring…"));
             beta.add(0, 3008, 8, L("WAVを共有…", "Share WAV…"));
-            beta.add(0, 3009, 9, L("プロジェクトを共有 (.sdp)…", "Share Project (.sdp)…"));
+            beta.add(0, 3009, 9, L("プロジェクトを共有 (.sdpj)…", "Share Project (.sdpj)…"));
             beta.add(0, 3010, 10, L("ガイド録音…", "Guide Recording…"));
             beta.add(0, 3011, 11, L("シンガー試聴", "Preview Singer"));
             beta.add(0, 3012, 12, L("設定の書き出し/読み込み…", "Export/Import Settings…"));
@@ -1991,7 +2058,8 @@ public class NoteEditActivity extends Activity {
                         // .sde選択中にTSURUへ切り替えたら、そのパラメータを
                         // TSURUにも適用する（同項目に対応しているため）
                         boolean applied = false;
-                        if (currentEngine.isTsuru() && !prev.isBuiltin()) {
+                        if ((currentEngine.isTsuru() || currentEngine.isFsyn())
+                                && !prev.isBuiltin()) {
                             currentEngine.params = prev.params.copy();
                             applied = true;
                         }
@@ -2020,7 +2088,7 @@ public class NoteEditActivity extends Activity {
                     case 86: showRandomNotesDialog(); break;
                     case 87: showTransposeDialog(); break;
                     case 88: showOmakaseDialog(); break;
-                    case 5: createDoc(REQ_SDP_OUT, projectName + ".sdp",
+                    case 5: createDoc(REQ_SDP_OUT, projectName + ".sdpj",
                                 "application/octet-stream"); break;
                     case 6:
                         if (dirty) {
@@ -2055,7 +2123,7 @@ public class NoteEditActivity extends Activity {
                     case 84: createDoc(REQ_UST_OUT, projectName + ".ust",
                                 "application/octet-stream"); break;
                     case 92: createDoc(REQ_SDP_DUP,
-                                projectName + " copy.sdp",
+                                projectName + " copy.sdpj",
                                 "application/octet-stream"); break;
                     case 94: createDoc(REQ_MIDI_OUT, projectName + ".mid",
                                 "audio/midi"); break;
@@ -2683,11 +2751,8 @@ public class NoteEditActivity extends Activity {
                 FaveEngine.F0Curve curve = new FaveEngine.F0Curve() {
                     public double at(double sec) { return target; }
                 };
-                double[] out = currentEngine.isTsuru()
-                    ? TsuruEngine.render(seg, frq, currentEngine.params.copy(),
-                        500, 60, 120, curve)
-                    : FaveEngine.render(seg, frq, currentEngine.params.copy(),
-                        500, 60, 120, curve);
+                double[] out = renderWithEngine(currentEngine, seg, frq,
+                    currentEngine.params.copy(), 500, 60, 120, curve);
                 if (renderDialog.isCancelled()) throw new RenderCancelled();
                 renderDialog.onProgress(1, 1);
                 renderDialog.finish();
@@ -2740,11 +2805,12 @@ public class NoteEditActivity extends Activity {
             double bendStart, double bendEnd, double vibDepth, double vibPeriod,
             double portMs, int prevMidi) throws IOException {
         return renderTestNote(p, midi, lenMs, lyric, bendStart, bendEnd,
-            vibDepth, vibPeriod, portMs, prevMidi, currentEngine.isTsuru());
+            vibDepth, vibPeriod, portMs, prevMidi,
+            currentEngine.isTsuru() ? 1 : currentEngine.isFsyn() ? 2 : 0);
     }
     double[] renderTestNote(Params p, int midi, int lenMs, String lyric,
             double bendStart, double bendEnd, double vibDepth, double vibPeriod,
-            double portMs, int prevMidi, boolean tsuru) throws IOException {
+            double portMs, int prevMidi, int engineKind) throws IOException {
         double[] seg; FaveEngine.Frq frq; double fixedMs, preMs = 0;
         Voicebank.Oto oto = bank != null ? bank.resolve(lyric, midi, "", aliasMode) : null;
         if (oto != null) {
@@ -2768,8 +2834,10 @@ public class NoteEditActivity extends Activity {
             ? 440.0 * Math.pow(2, (prevMidi - 69) / 12.0) : 0;
         FaveEngine.F0Curve curve = PitchCurve.curve(freq, bend, vib,
             lenMs / 1000.0, preMs / 1000.0, prevFreq, portMs);
-        return tsuru
+        return engineKind == 1
             ? TsuruEngine.render(seg, frq, p, lenMs + preMs, fixedMs, 120, curve)
+            : engineKind == 2
+            ? FSynEngine.render(seg, frq, p, lenMs + preMs, fixedMs, 120, curve)
             : FaveEngine.render(seg, frq, p, lenMs + preMs, fixedMs, 120, curve);
     }
     void playPcm(double[] samples) {
@@ -2818,12 +2886,14 @@ public class NoteEditActivity extends Activity {
         head.setTextSize(12);
         form.addView(head);
         // エンジン切替（Faveデフォルト / TSURU / 現在の.sde）
-        final boolean[] devTsuru = {currentEngine.isTsuru()};
+        final int[] devKind = {currentEngine.isTsuru() ? 1
+            : currentEngine.isFsyn() ? 2 : 0};
         form.addView(label(Strings.engineCore));
         final Spinner engineSpinner = new Spinner(this);
         List<String> engineLabels = new ArrayList<String>();
         engineLabels.add("LiSyn (Fave)" + Strings.defaultMark);
         engineLabels.add("TSURU (WORLD)");
+        engineLabels.add("FSynEngine");
         if (!currentEngine.isBuiltin())
             engineLabels.add(currentEngine.name + " (.sde)");
         ArrayAdapter<String> engineAd = new ArrayAdapter<String>(this,
@@ -2831,13 +2901,13 @@ public class NoteEditActivity extends Activity {
         engineAd.setDropDownViewResource(
             android.R.layout.simple_spinner_dropdown_item);
         engineSpinner.setAdapter(engineAd);
-        engineSpinner.setSelection(devTsuru[0] ? 1
-            : (currentEngine.isBuiltin() ? 0 : 2));
+        engineSpinner.setSelection(currentEngine.isBuiltin()
+            ? devKind[0] : 3);
         engineSpinner.setOnItemSelectedListener(
             new AdapterView.OnItemSelectedListener() {
                 public void onItemSelected(AdapterView<?> parent, View view,
                         int pos, long id) {
-                    devTsuru[0] = pos == 1;
+                    devKind[0] = pos;
                 }
                 public void onNothingSelected(AdapterView<?> parent) {}
             });
@@ -2949,7 +3019,7 @@ public class NoteEditActivity extends Activity {
                                 seekValue(bendStartSb), seekValue(bendEndSb),
                                 seekValue(vibDepthSb), seekValue(vibPeriodSb),
                                 seekValue(portSb), seekValue(prevMidiSb),
-                                devTsuru[0]);
+                                devKind[0]);
                             if (renderDialog.isCancelled())
                                 throw new RenderCancelled();
                             renderDialog.onProgress(1, 1);
@@ -2967,7 +3037,7 @@ public class NoteEditActivity extends Activity {
                                 en ? "target" : "目標", target,
                                 1200 * Math.log(est / target) / Math.log(2));
                             runOnUiThread(new Runnable() { public void run() {
-                                result.setText((devTsuru[0] ? "TSURU\n" : "Fave\n") + msg);
+                                result.setText((devKind[0] == 1 ? "TSURU\n" : devKind[0] == 2 ? "FSynEngine\n" : "Fave\n") + msg);
                                 playPcm(out);
                             } });
                         } catch (RenderCancelled e) {
@@ -3000,7 +3070,7 @@ public class NoteEditActivity extends Activity {
                                 "Mo80", "Mt80", "MG80", "ME80", "G", "N"};
                             renderDialog.onProgress(0, tests.length + 1);
                             double[] baseline = renderTestNote(baseP, midi, 300,
-                                lyric, 0, 0, 0, 175, 0, midi, devTsuru[0]);
+                                lyric, 0, 0, 0, 175, 0, midi, devKind[0]);
                             StringBuilder sb = new StringBuilder();
                             sb.append(String.format(Locale.ROOT,
                                 "baseline RMS %.3f pitch %.1fHz%n",
@@ -3013,7 +3083,7 @@ public class NoteEditActivity extends Activity {
                                     tests.length + 1);
                                 Params p = baseP.withFlags(flag);
                                 double[] out = renderTestNote(p, midi, 300,
-                                    lyric, 0, 0, 0, 175, 0, midi, devTsuru[0]);
+                                    lyric, 0, 0, 0, 175, 0, midi, devKind[0]);
                                 double diff = 0;
                                 int n = Math.min(out.length, baseline.length);
                                 for (int i = 0; i < n; i++)
@@ -3028,7 +3098,7 @@ public class NoteEditActivity extends Activity {
                             renderDialog.finish();
                             final String msg = sb.toString();
                             runOnUiThread(new Runnable() { public void run() {
-                                result.setText((devTsuru[0] ? "TSURU\n" : "Fave\n") + msg);
+                                result.setText((devKind[0] == 1 ? "TSURU\n" : devKind[0] == 2 ? "FSynEngine\n" : "Fave\n") + msg);
                             } });
                         } catch (RenderCancelled e) {
                             renderDialog.finish();
@@ -3111,6 +3181,39 @@ public class NoteEditActivity extends Activity {
             manualScrollAt = System.currentTimeMillis();
             invalidate();
             if (bendLane != null) bendLane.invalidate();
+        }
+        /**
+         * マウスホイール（PC/Waydroid）: Ctrl+ホイールで時間軸ズーム、
+         * Alt+ホイールで音程軸ズーム（カーソル位置中心）。
+         * 通常ホイールはスクロール（縦=音程、Shift/横ホイール=時間）。
+         */
+        @Override public boolean onGenericMotionEvent(MotionEvent e) {
+            if (e.getAction() != MotionEvent.ACTION_SCROLL)
+                return super.onGenericMotionEvent(e);
+            float v = e.getAxisValue(MotionEvent.AXIS_VSCROLL);
+            float h = e.getAxisValue(MotionEvent.AXIS_HSCROLL);
+            int meta = e.getMetaState();
+            boolean ctrl = (meta & KeyEvent.META_CTRL_MASK) != 0;
+            boolean alt = (meta & KeyEvent.META_ALT_MASK) != 0;
+            boolean shift = (meta & KeyEvent.META_SHIFT_MASK) != 0;
+            double scroll = v != 0 ? v : h;
+            if (scroll == 0) return true;
+            if (ctrl || alt) {
+                double f = ZoomMath.wheelFactor(scroll);
+                applyPinch(e.getX(), e.getY(),
+                    ctrl ? f : 1.0, alt ? f : 1.0);
+                return true;
+            }
+            manualScrollAt = System.currentTimeMillis();
+            if (shift || h != 0) {
+                beatOffset = Math.max(0,
+                    beatOffset + (h != 0 ? h : v) * 2.0);
+            } else {
+                topMidi = Math.max(36, Math.min(112, topMidi - v * 2.0));
+            }
+            invalidate();
+            if (bendLane != null) bendLane.invalidate();
+            return true;
         }
         /** 2本目が触れたら進行中の1本指操作を安全に中断する */
         void cancelForPinch() {
@@ -3214,14 +3317,45 @@ public class NoteEditActivity extends Activity {
                     : noteColorTheme == 2
                     ? (n.midi % 2 == 0 ? 0xFF43A047 : 0xFFFB8C00)
                     : 0xFF4A90D9;
+                // 再生中、ヘッドが通過しているノートは赤く光らせる
+                boolean sounding = playing && !scrubbing
+                    && playheadBeat >= n.beat
+                    && playheadBeat < n.beat + n.len;
+                if (sounding) {
+                    float pulse = 0.75f + 0.25f * (float) Math.sin(
+                        System.currentTimeMillis() / 90.0);
+                    for (int g = 3; g >= 1; g--) {
+                        paint.setColor(android.graphics.Color.argb(
+                            (int) (46 * pulse) / g, 255, 40, 40));
+                        float pad = dp(2 + g * 2);
+                        cv.drawRoundRect(new RectF(x + 1 - pad, y + 1 - pad,
+                            x + w - 1 + pad, y + ch - 1 + pad),
+                            6 + pad, 6 + pad, paint);
+                    }
+                }
                 paint.setColor(n == moveNote && dragged && !moveValid ? 0x88E53935
+                    : sounding ? 0xFFFF2222
                     : multiSelection.contains(n) ? 0xFF7B1FA2
                     : n == selected ? 0xFFFF8A3D : baseColor);
                 RectF rect = new RectF(x + 1, y + 1, x + w - 1, y + ch - 1);
                 cv.drawRoundRect(rect, 6, 6, paint);
+                if (sounding) {
+                    // 発光っぽい白い芯と赤い縁
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(dp(2));
+                    paint.setColor(0xFFFF8A80);
+                    cv.drawRoundRect(rect, 6, 6, paint);
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(0x66FFFFFF);
+                    cv.drawRoundRect(new RectF(x + 2, y + 2,
+                        x + w - 2, y + Math.max(3, ch * 0.38f)), 5, 5, paint);
+                }
                 paint.setTextSize((float)(Math.max(dp(11), Math.min(dp(15), ch * 0.85f)) * lyricTextScale));
                 paint.setTypeface(Typeface.DEFAULT_BOLD);
-                if (y - rh > dp(14)) {
+                if (sounding) {
+                    paint.setColor(0xFFFFFFFF);
+                    cv.drawText(n.lyric, x + 6, y + ch * 0.78f, paint);
+                } else if (y - rh > dp(14)) {
                     paint.setColor(darkTheme() ? 0xFFFFFFFF : 0xFF263238);
                     cv.drawText(n.lyric, x + dp(3), y - dp(2), paint);
                 } else {
@@ -3782,6 +3916,27 @@ public class NoteEditActivity extends Activity {
         java.util.List<PitchCurve.BendPoint> strokeBackup;
         float yForCents(double cents) {
             return getHeight() / 2f - (float)(cents / rangeCents) * (getHeight() / 2f - dp(4));
+        }
+        /** ベンドレーンでもCtrl+ホイールで時間軸ズーム（カーソル中心） */
+        @Override public boolean onGenericMotionEvent(MotionEvent e) {
+            if (e.getAction() != MotionEvent.ACTION_SCROLL)
+                return super.onGenericMotionEvent(e);
+            float v = e.getAxisValue(MotionEvent.AXIS_VSCROLL);
+            float h = e.getAxisValue(MotionEvent.AXIS_HSCROLL);
+            double scroll = v != 0 ? v : h;
+            if (scroll == 0) return true;
+            int meta = e.getMetaState();
+            if ((meta & KeyEvent.META_CTRL_MASK) != 0) {
+                roll.applyPinch(e.getX(), roll.rulerH(),
+                    ZoomMath.wheelFactor(scroll), 1.0);
+            } else {
+                manualScrollAt = System.currentTimeMillis();
+                roll.beatOffset = Math.max(0,
+                    roll.beatOffset + scroll * 2.0);
+                roll.invalidate();
+                invalidate();
+            }
+            return true;
         }
         @Override protected void onDraw(Canvas cv) {
             paint.setStyle(Paint.Style.FILL);
@@ -4749,14 +4904,14 @@ public class NoteEditActivity extends Activity {
         showAnimated(d);
     }
 
-    // 48. 自動バックアップ世代保存（.sdp保存時に内部へ5世代）
+    // 48. 自動バックアップ世代保存（.sdpj保存時に内部へ5世代）
     File backupDir() { return new File(getFilesDir(), "backups"); }
     void writeBackupGeneration() {
         try {
             File dir = backupDir(); dir.mkdirs();
             String safe = projectName.replaceAll("[^A-Za-z0-9_\\-]", "_");
             File f = new File(dir, safe + "-"
-                + System.currentTimeMillis() + ".sdp");
+                + System.currentTimeMillis() + ".sdpj");
             FileOutputStream fos = new FileOutputStream(f);
             fos.write(Sdp.toZip(toProjectData()));
             fos.close();
@@ -4877,7 +5032,7 @@ public class NoteEditActivity extends Activity {
                         if (name.isEmpty()) name = projectName;
                         String safe = name.replaceAll("[/\\\\]", "_");
                         FileOutputStream fos = new FileOutputStream(
-                            new File(dir, safe + ".sdp"));
+                            new File(dir, safe + ".sdpj"));
                         fos.write(Sdp.toZip(toProjectData()));
                         fos.close();
                         setStatus(L("テンプレートを保存しました: ",
@@ -4900,7 +5055,7 @@ public class NoteEditActivity extends Activity {
         final File[] files = fs;
         String[] labels = new String[files.length];
         for (int i = 0; i < files.length; i++)
-            labels[i] = files[i].getName().replaceAll("(?i)\\.sdp$", "");
+            labels[i] = files[i].getName().replaceAll("(?i)\\.sdpjj?$", "");
         AlertDialog d = new AlertDialog.Builder(this)
             .setTitle(L("テンプレート読み込み", "Load Template"))
             .setItems(labels, new DialogInterface.OnClickListener() {
@@ -4957,7 +5112,7 @@ public class NoteEditActivity extends Activity {
                 handleGodMenu(2000); return true;
             }
             if (ctrl && code == KeyEvent.KEYCODE_S) {
-                createDoc(REQ_SDP_OUT, projectName + ".sdp",
+                createDoc(REQ_SDP_OUT, projectName + ".sdpj",
                     "application/octet-stream");
                 return true;
             }
@@ -5428,7 +5583,7 @@ public class NoteEditActivity extends Activity {
         moreButton(form, Strings.exportWav, 3);
         moreButton(form, L("MIDI書き出し", "Export MIDI"), 94);
         moreButton(form, L("UST書き出し", "Export UST"), 84);
-        moreButton(form, L("プロジェクト保存 (.sdp)", "Save Project (.sdp)"), 5);
+        moreButton(form, L("プロジェクト保存 (.sdpj)", "Save Project (.sdpj)"), 5);
         moreButton(form, L("プロジェクト複製", "Duplicate Project"), 92);
         moreButton(form, L("テンプレート保存", "Save Template"), 95);
         moreButton(form, L("テンプレート読み込み", "Load Template"), 96);
@@ -5460,7 +5615,7 @@ public class NoteEditActivity extends Activity {
         moreButton(form, L("拍子を選ぶ…", "Time Signature…"), 3006);
         moreButton(form, L("ノート色分け…", "Note Coloring…"), 3007);
         moreButton(form, L("WAVを共有…", "Share WAV…"), 3008);
-        moreButton(form, L("プロジェクトを共有 (.sdp)…", "Share Project (.sdp)…"), 3009);
+        moreButton(form, L("プロジェクトを共有 (.sdpj)…", "Share Project (.sdpj)…"), 3009);
         moreButton(form, L("ガイド録音…", "Guide Recording…"), 3010);
         moreButton(form, L("シンガー試聴", "Preview Singer"), 3011);
         moreButton(form, L("設定の書き出し/読み込み…", "Export/Import Settings…"), 3012);
@@ -6136,6 +6291,7 @@ public class NoteEditActivity extends Activity {
         engines.clear();
         engines.add(Sde.builtin());
         engines.add(Sde.builtinTsuru());
+        engines.add(Sde.builtinFsyn());
         File[] fs = engineDir().listFiles();
         if (fs != null) {
             Arrays.sort(fs);
@@ -6325,6 +6481,16 @@ public class NoteEditActivity extends Activity {
         lastRenderMono = mono;
         return mono;
     }
+    /** エンジン種別で1ノート合成を振り分ける（FSyn/TSURU/Fave） */
+    static double[] renderWithEngine(Sde engine, double[] seg,
+            FaveEngine.Frq frq, Params p, double targetMs, double fixedMs,
+            double bpm, FaveEngine.F0Curve curve) {
+        if (engine != null && engine.isFsyn())
+            return FSynEngine.render(seg, frq, p, targetMs, fixedMs, bpm, curve);
+        if (engine != null && engine.isTsuru())
+            return TsuruEngine.render(seg, frq, p, targetMs, fixedMs, bpm, curve);
+        return FaveEngine.render(seg, frq, p, targetMs, fixedMs, bpm, curve);
+    }
     double[] renderSongInternal(RenderProgress progress, double bpmOverride,
                                 List<Note> renderNotes, Sde engine)
             throws IOException {
@@ -6423,9 +6589,8 @@ public class NoteEditActivity extends Activity {
             }
             FaveEngine.F0Curve curve = PitchCurve.curve(freq, n.bend, n.vibrato,
                 n.len * spb, preMs / 1000.0, prevFreq, portMs);
-            double[] rendered = engine.isTsuru()
-                ? TsuruEngine.render(seg, frq, p, targetMs, fixedMs, bpm, curve)
-                : FaveEngine.render(seg, frq, p, targetMs, fixedMs, bpm, curve);
+            double[] rendered = renderWithEngine(engine, seg, frq, p,
+                targetMs, fixedMs, bpm, curve);
             Envelope.Clip clip = new Envelope.Clip();
             clip.samples = rendered;
             clip.beatSample = (int)Math.round(n.beat * spb * FaveEngine.SR);
@@ -6550,6 +6715,7 @@ public class NoteEditActivity extends Activity {
         setStatus(Strings.rendering);
         handler.removeCallbacks(timeUpdater);
         handler.post(timeUpdater);
+        startFrameLoop();
         final RenderDialog renderDialog = new RenderDialog();
         renderDialog.begin();
         new Thread(new Runnable() { public void run() {
@@ -6770,6 +6936,9 @@ public class NoteEditActivity extends Activity {
         AudioTrack tr = track;
         if (tr != null) { try { tr.pause(); tr.flush(); } catch (Exception ignored) {} }
         if (playButton != null) playButton.setText(Strings.play);
+        // 発光を消して通常表示に戻す
+        if (roll != null) roll.invalidate();
+        if (bendLane != null) bendLane.invalidate();
     }
     // ---------- ベータ機能（v1.4.0-beta.1） ----------
     void handleBetaMenu(int id) {
@@ -6784,7 +6953,7 @@ public class NoteEditActivity extends Activity {
             case 3007: showNoteColorDialog(); break;
             case 3008: shareWav(); break;
             case 3009:
-                BetaUi.shareBytes(this, projectName + ".sdp",
+                BetaUi.shareBytes(this, projectName + ".sdpj",
                     safeSdpBytes(), "application/octet-stream");
                 break;
             case 3010: showGuideDialog(); break;
@@ -7208,9 +7377,9 @@ public class NoteEditActivity extends Activity {
         authorIn.setHint(L("名前（空欄でもOK）", "Your name (optional)"));
         form.addView(authorIn);
         final CheckBox includeSdp = new CheckBox(this);
-        includeSdp.setText(L("プロジェクト（.sdp）も付ける"
+        includeSdp.setText(L("プロジェクト（.sdpj）も付ける"
                 + "（聞いた人が開いて編集できます）",
-            "Include the project (.sdp) so listeners can open it"));
+            "Include the project (.sdpj) so listeners can open it"));
         includeSdp.setChecked(true);
         includeSdp.setPadding(0, dp(12), 0, 0);
         form.addView(includeSdp);
@@ -7218,14 +7387,14 @@ public class NoteEditActivity extends Activity {
         note.setTextSize(12);
         note.setPadding(0, dp(8), 0, 0);
         note.setText(L("タイトル・作者名・WAV"
-                + "（と付けた場合は.sdp。プロジェクト内の作者・"
+                + "（と付けた場合は.sdpj。プロジェクト内の作者・"
                 + "コメント等の情報も含みます）がSynSpaceサーバー（"
                 + SynSpaceUi.baseUrl(this) + "）へ送られます。"
                 + (SynSpaceUi.plaintextRouteLikely(this)
                     ? "現在は同一PC内アドレス（平文http）経由で"
                         + "接続する見込みです。"
                     : ""),
-            "The title, author name and WAV (plus the .sdp if included, "
+            "The title, author name and WAV (plus the .sdpj if included, "
                 + "which also contains project info such as author and "
                 + "comment) will be sent to the SynSpace server ("
                 + SynSpaceUi.baseUrl(this) + ")."
@@ -7259,6 +7428,10 @@ public class NoteEditActivity extends Activity {
         renderDialog.begin();
         // レンダリング中に編集されても投稿内容がぶれないよう先に確定
         final byte[] sdpBytes = includeSdp ? safeSdpBytes() : null;
+        // 使っている歌声（音源名）も投稿に付ける
+        final String singer = bank != null ? bank.name
+            : Singers.BUILTIN_ID.equals(singerId)
+                ? Strings.builtinSinger : singerName;
         new Thread(new Runnable() { public void run() {
             try {
                 double[] mono = renderSong(renderDialog);
@@ -7276,7 +7449,7 @@ public class NoteEditActivity extends Activity {
                 }
                 runOnUiThread(new Runnable() { public void run() {
                     SynSpaceUi.postWithProgress(NoteEditActivity.this,
-                        title, author, wav,
+                        title, author, singer, wav,
                         sdpBytes != null && sdpBytes.length > 0
                             ? sdpBytes : null,
                         new Runnable() { public void run() {
@@ -7674,7 +7847,7 @@ public class NoteEditActivity extends Activity {
                         try {
                             File dir = new File(getFilesDir(), "projects");
                             dir.mkdirs();
-                            File f = new File(dir, proj.name + ".sdp");
+                            File f = new File(dir, proj.name + ".sdpj");
                             FileOutputStream fos = new FileOutputStream(f);
                             fos.write(Sdp.toZip(proj));
                             fos.close();
@@ -8485,20 +8658,26 @@ public class NoteEditActivity extends Activity {
         if (!requireNotes()) return;
         LinearLayout form = dialogForm();
         form.addView(label(L(
-            "同じフレーズ（先頭8拍）をLiSynとTSURUで聴き比べます。",
-            "Compare LiSyn and TSURU on the first 8 beats.")));
+            "同じフレーズ（先頭8拍）をLiSyn・TSURU・FSynEngineで聴き比べます。",
+            "Compare LiSyn, TSURU and FSynEngine on the first 8 beats.")));
         final TextView result = label("");
         form.addView(result);
         form.addView(btn(L("LiSynで聞く", "Play with LiSyn"),
             new View.OnClickListener() {
                 public void onClick(View v) {
-                    compareEngine(false, result);
+                    compareEngine(0, result);
                 }
             }));
         form.addView(btn(L("TSURUで聞く", "Play with TSURU"),
             new View.OnClickListener() {
                 public void onClick(View v) {
-                    compareEngine(true, result);
+                    compareEngine(1, result);
+                }
+            }));
+        form.addView(btn(L("FSynEngineで聞く", "Play with FSynEngine"),
+            new View.OnClickListener() {
+                public void onClick(View v) {
+                    compareEngine(2, result);
                 }
             }));
         AlertDialog d = new AlertDialog.Builder(this)
@@ -8507,7 +8686,7 @@ public class NoteEditActivity extends Activity {
             .setPositiveButton(L("閉じる", "Close"), null).create();
         showAnimated(d);
     }
-    void compareEngine(final boolean tsuru, final TextView result) {
+    void compareEngine(final int kind, final TextView result) {
         result.setText(L("レンダリング中…", "Rendering…"));
         new Thread(new Runnable() { public void run() {
             try {
@@ -8516,10 +8695,12 @@ public class NoteEditActivity extends Activity {
                 for (Note n : notes)
                     if (n.beat < 8) head.add(n.copy());
                 double[] mono = renderSongInternal(null, bpm(), head,
-                    tsuru ? Sde.builtinTsuru() : Sde.builtin());
+                    kind == 1 ? Sde.builtinTsuru()
+                        : kind == 2 ? Sde.builtinFsyn() : Sde.builtin());
                 final double rms = Mixer.rms(mono);
                 runOnUiThread(new Runnable() { public void run() {
-                    result.setText((tsuru ? "TSURU" : "LiSyn")
+                    result.setText((kind == 1 ? "TSURU"
+                        : kind == 2 ? "FSynEngine" : "LiSyn")
                         + " RMS " + String.format(Locale.ROOT, "%.3f", rms));
                 } });
                 playSamples(mono);
@@ -8585,7 +8766,8 @@ public class NoteEditActivity extends Activity {
                 }
             });
             for (File f : fs) {
-                if (!f.getName().toLowerCase(Locale.ROOT).endsWith(".sdp"))
+                if (!(f.getName().toLowerCase(Locale.ROOT).endsWith(".sdpjj")
+                        || f.getName().toLowerCase(Locale.ROOT).endsWith(".sdpj")))
                     continue;
                 files.add(f);
                 kinds.add(dirNames[di]);
@@ -8637,10 +8819,10 @@ public class NoteEditActivity extends Activity {
                             File dir = new File(getFilesDir(), "projects");
                             dir.mkdirs();
                             String base = f.getName().replaceAll(
-                                "(?i)\\.sdp$", "");
+                                "(?i)\\.sdpjj?$", "");
                             File dest = new File(dir,
                                 base + " copy-" + System.currentTimeMillis()
-                                    + ".sdp");
+                                    + ".sdpj");
                             FileInputStream in = new FileInputStream(f);
                             FileOutputStream out = new FileOutputStream(dest);
                             byte[] buf = new byte[65536]; int n;

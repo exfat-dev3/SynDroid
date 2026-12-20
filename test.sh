@@ -8,7 +8,7 @@ if [ -z "$JAVA_HOME" ] && [ -n "$SYNDROID_TOOLCHAIN" ]; then
 fi
 JAVAC="${JAVA_HOME:+$JAVA_HOME/bin/}javac"
 JAVA="${JAVA_HOME:+$JAVA_HOME/bin/}java"
-PURE="Params FaveEngine TsuruEngine Voicebank Sde Sdp PitchCurve UiMath \
+PURE="Params FaveEngine TsuruEngine FSynEngine Voicebank Sde Sdp PitchCurve UiMath \
 History NoteLayout SjisZip Lyrics Envelope ToolMath Ust OtoEstimator \
 RecentProjects ReleaseNotes ZoomMath Experimental RandomNotes AutoSave \
 Midi Playback NoteOps Fx Omakase PitchPatterns Onnx Enunu Beta LineUnu SimpleEnunu Beta2 LyricsConvert Mixer Ustx Notice UpdateCheck SynSpace"

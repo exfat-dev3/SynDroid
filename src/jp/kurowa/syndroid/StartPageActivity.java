@@ -140,7 +140,7 @@ public class StartPageActivity extends Activity {
         body.addView(newProject);
 
         Button openProject = new Button(this);
-        openProject.setText(Strings.openProjectBtn + " (.sdp/.ust/.ustx)");
+        openProject.setText(Strings.openProjectBtn + " (.sdpj/.ust/.ustx)");
         openProject.setAllCaps(false);
         openProject.setTextSize(16);
         openProject.setPadding(dp(20), dp(10), dp(20), dp(10));
@@ -318,7 +318,7 @@ public class StartPageActivity extends Activity {
         new Thread(new Runnable() { public void run() {
             try {
                 Sdp.ProjectData proj = Beta.sampleSong(Strings.en);
-                File f = new File(getCacheDir(), "sample.sdp");
+                File f = new File(getCacheDir(), "sample.sdpj");
                 FileOutputStream out = new FileOutputStream(f);
                 out.write(Sdp.toZip(proj)); out.close();
                 final String path = f.getAbsolutePath();
@@ -488,7 +488,7 @@ public class StartPageActivity extends Activity {
                     AppUi.recordRecent(StartPageActivity.this, uri,
                         Intent.FLAG_GRANT_READ_URI_PERMISSION, name, singer);
                 }
-                File f = new File(getCacheDir(), "open.sdp");
+                File f = new File(getCacheDir(), "open.sdpj");
                 FileOutputStream out = new FileOutputStream(f);
                 out.write(bytes); out.close();
                 final String path = f.getAbsolutePath();
@@ -662,7 +662,7 @@ public class StartPageActivity extends Activity {
                         } catch (Exception ignored) {}
                     }
                     // エディターへ渡すためキャッシュに置く
-                    File f = new File(getCacheDir(), "open.sdp");
+                    File f = new File(getCacheDir(), "open.sdpj");
                     FileOutputStream out = new FileOutputStream(f);
                     out.write(bytes); out.close();
                     final String path = f.getAbsolutePath();
@@ -734,6 +734,7 @@ public class StartPageActivity extends Activity {
         List<Sde> engines = new ArrayList<Sde>();
         engines.add(Sde.builtin());
         engines.add(Sde.builtinTsuru());
+        engines.add(Sde.builtinFsyn());
         File[] fs = new File(getFilesDir(), "engines").listFiles();
         if (fs != null) {
             Arrays.sort(fs);
@@ -1047,8 +1048,8 @@ public class StartPageActivity extends Activity {
         TextView synSpaceNote = new TextView(this);
         synSpaceNote.setText(Strings.en
             ? "Posting sends the title, author name, WAV (and the "
-                + "project .sdp if included) to the SynSpace server."
-            : "投稿するとタイトル・作者名・WAV（と付けた場合は.sdp）が"
+                + "project .sdpj if included) to the SynSpace server."
+            : "投稿するとタイトル・作者名・WAV（と付けた場合は.sdpj）が"
                 + "SynSpaceサーバーへ送られます。");
         synSpaceNote.setTextSize(12);
         form.addView(synSpaceNote);

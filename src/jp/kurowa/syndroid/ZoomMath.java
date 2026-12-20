@@ -21,6 +21,17 @@ public class ZoomMath {
     }
 
     /**
+     * マウスホイール量からズーム倍率の変化率を求める。
+     * ホイール上（負）で拡大、下（正）で縮小。1ノッチで約1.12倍。
+     * 異常値（NaN等）は変化なし。
+     */
+    public static double wheelFactor(double scroll) {
+        if (Double.isNaN(scroll) || Double.isInfinite(scroll)) return 1.0;
+        double s = Math.max(-10, Math.min(10, scroll));
+        return Math.pow(1.12, -s);
+    }
+
+    /**
      * ズーム後の横スクロールオフセット（拍）。
      * ピンチ中心 focusPx（鍵盤右端からのpx）の下にある拍が
      * ズーム後も同じ画面位置に残るよう補正する。結果は0以上。

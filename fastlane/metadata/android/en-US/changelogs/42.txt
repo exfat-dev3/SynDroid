@@ -1,0 +1,1 @@
+Added the speed-first FSynEngine. Project files now use .sdpj instead of .sdp (old .sdp still opens). SynSpace now allows posting with an empty author name (shown as anonymous), posting from the list screen, shows which voicebank each song uses, and adds an admin login to delete posts.

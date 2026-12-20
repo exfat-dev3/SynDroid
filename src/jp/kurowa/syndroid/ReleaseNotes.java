@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 41;
-    public static final String VERSION_NAME = "2.2.2";
+    public static final int VERSION_CODE = 42;
+    public static final String VERSION_NAME = "2.3.0";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("2.3.0",
+            "・新エンジン FSynEngine を追加: 速さ優先（解析結果キャッシュ＋軽量合成）で、フォルマント保持により音質も確保します。ツールメニューのエンジン選択や聴き比べから使えます\n・プロジェクトファイルの拡張子を .sdp から .sdpj に変更しました（Googleスライドとの被り回避）。旧 .sdp ファイルもそのまま読み込めます\n・SynSpace: 作者名が空欄でも投稿できるようになりました（anonymous表示）。一覧画面の「投稿」ボタンからも投稿できます。投稿曲に使っている歌声（音源名）が表示されます。管理ログイン（パスワード）で投稿の削除ができる管理モードを追加しました\n・再生ヘッドの動きをなめらかにしました（フレーム補間＋自動追従スクロールもなめらか）。再生中はヘッドが通過しているノートが赤く光ります。PCではCtrl+ホイールで時間軸、Alt+ホイールで音程軸をカーソル中心にズームできます",
+            "\u2022 Added the new FSynEngine: speed-first (analysis cache + lightweight synthesis) with formant preservation for quality. Pick it in the Tools engine menu or engine comparison\n\u2022 Project files now use .sdpj instead of .sdp (to avoid clashing with Google Slides). Old .sdp files still open\n\u2022 SynSpace: you can now post with an empty author name (shown as anonymous), post from the Post button on the list screen, and see which voicebank each song uses. Added an admin mode (password login) to delete posts\n\u2022 Smoother playhead motion (per-frame interpolation and smooth auto-follow scrolling). The note under the playhead now glows red while playing. On PC, Ctrl+wheel zooms time and Alt+wheel zooms pitch around the cursor"));
         list.add(new Entry("2.2.2",
             "・SynSpaceのセキュリティ・安定性修正: サーバー応答の上限（曲数・タイトル長・異常値）を追加し、細工された応答で固まったり落ちたりしないようにしました。リダイレクトは追わず、WAV再生はメモリに載せずファイルへ保存します（キャッシュは直近1曲のみ）\n・サーバーURLのスキーム省略時はhttpsとして扱い、平文httpの手動設定は同一PC内アドレス以外を拒否します。同一PC内アドレス（平文http）で接続中・投稿するときは画面に表示します。いいね応答が読めない場合の二重いいねも防止しました",
             "\u2022 SynSpace security and stability fixes: caps on server responses (song count, title length, out-of-range values) so crafted responses cannot freeze or crash the app. Redirects are no longer followed, and WAV playback streams to a file instead of memory (cache keeps only the latest song)\n\u2022 A server URL without a scheme is treated as https, and manually setting plain http is rejected except for the same-PC address. When connected or about to post via the same-PC plain-http address, the app now says so on screen. Double-likes from unreadable like responses are also prevented"));

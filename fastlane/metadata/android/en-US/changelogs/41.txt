@@ -1,0 +1,1 @@
+SynSpace security and stability fixes: caps on server responses (song count, title length, out-of-range values), redirects are no longer followed, and WAV playback streams to a file instead of memory. A server URL without a scheme is treated as https, and the app now shows when it is connected or about to post via the same-PC plain-http address.

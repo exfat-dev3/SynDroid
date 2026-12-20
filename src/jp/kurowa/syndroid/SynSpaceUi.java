@@ -28,7 +28,7 @@ import java.util.Set;
  * SynSpace.DEFAULT_BASE_URL）のみ。デフォルト使用時は到達不能の
  * 場合に限り SynSpace.FALLBACK_BASE_URL（Waydroidブリッジ）へ
  * フォールバックする。投稿時はタイトル・作者名・
- * WAV（と任意で.sdp）がそのサーバーへ送られる。
+ * WAV（と任意で.sdpj）がそのサーバーへ送られる。
  * 純ロジック（URL正規化・JSON解析/生成）は SynSpace。
  */
 public class SynSpaceUi {
@@ -42,7 +42,7 @@ public class SynSpaceUi {
     static final int MAX_JSON_BYTES = 2 * 1024 * 1024;
     /** WAVダウンロード上限（巨大応答でOOMさせない） */
     static final long MAX_AUDIO_BYTES = 128L * 1024 * 1024;
-    /** .sdpダウンロード上限（中身はproject.jsonのみの形式） */
+    /** .sdpjダウンロード上限（中身はproject.jsonのみの形式） */
     static final long MAX_PROJECT_BYTES = 32L * 1024 * 1024;
 
     static SharedPreferences prefs(Context c) {
@@ -406,20 +406,20 @@ public class SynSpaceUi {
     }
 
     /**
-     * 曲を投稿する。WAV/.sdp は base64 化しながら少しずつ書き、
+     * 曲を投稿する。WAV/.sdpj は base64 化しながら少しずつ書き、
      * 全体を1つの文字列にしない。キャンセル時は "cancelled" 例外。
      * 戻り値はサーバーが返した id（無ければ空文字）。
      * フォールバックは接続確立前（connect失敗等）のみで、
      * 送信開始後は二重投稿を避けるため別候補へ再送しない。
      */
     public static String postSong(Context c, final String title,
-                                  final String author,
+                                  final String author, final String singer,
                                   final byte[] wav, final byte[] sdp,
                                   final Transfer transfer,
                                   final HttpURLConnection[] connRef)
             throws Exception {
         final boolean hasSdp = sdp != null && sdp.length > 0;
-        final long total = SynSpace.postJsonLength(title, author,
+        final long total = SynSpace.postJsonLength(title, author, singer,
             wav.length, hasSdp ? sdp.length : 0);
         try {
             return withFallback(c, true, new Attempt<String>() {
@@ -438,7 +438,7 @@ public class SynSpaceUi {
                         phase.sent = true;
                         OutputStream out = conn.getOutputStream();
                         long[] done = {0};
-                        writePart(out, SynSpace.postJsonPrefix(title, author)
+                        writePart(out, SynSpace.postJsonPrefix(title, author, singer)
                             .getBytes("UTF-8"), done, total, transfer);
                         writeBase64(out, wav, done, total, transfer);
                         writePart(out, SynSpace.postJsonMiddle(hasSdp)
@@ -506,6 +506,94 @@ public class SynSpaceUi {
         return c == ':' || c == '/';
     }
 
+    // ---------- 管理ログイン（アプリ内管理モード） ----------
+    /** 管理ログイン。成功でセッショントークン（保存しない・表示しない） */
+    public static String adminLogin(Context c, final String password)
+            throws Exception {
+        return withFallback(c, true, new Attempt<String>() {
+            public String run(String base, Phase phase) throws Exception {
+                HttpURLConnection conn = null;
+                try {
+                    conn = open(SynSpace.adminLoginUrl(base), "POST");
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Type",
+                        "application/json; charset=utf-8");
+                    byte[] body = SynSpace.buildAdminLoginJson(password)
+                        .getBytes("UTF-8");
+                    conn.setFixedLengthStreamingMode(body.length);
+                    conn.connect();
+                    phase.sent = true;
+                    OutputStream out = conn.getOutputStream();
+                    out.write(body);
+                    out.close();
+                    int code = conn.getResponseCode();
+                    if (code != 200 && code != 201)
+                        throw httpError(conn, code);
+                    String token = SynSpace.parseAdminToken(
+                        readText(conn.getInputStream(), MAX_JSON_BYTES));
+                    if (token.isEmpty())
+                        throw new IOException(L(
+                            "管理ログインの応答が不正です",
+                            "Invalid admin login response"));
+                    return token;
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+        });
+    }
+
+    public static void adminLogout(Context c, final String token) {
+        try {
+            withFallback(c, true, new Attempt<Boolean>() {
+                public Boolean run(String base, Phase phase)
+                        throws Exception {
+                    HttpURLConnection conn = null;
+                    try {
+                        conn = open(SynSpace.adminLogoutUrl(base), "POST");
+                        conn.setRequestProperty("Authorization",
+                            "Bearer " + token);
+                        conn.setDoOutput(true);
+                        conn.setFixedLengthStreamingMode(0);
+                        conn.connect();
+                        phase.sent = true;
+                        conn.getOutputStream().close();
+                        conn.getResponseCode();
+                        return Boolean.TRUE;
+                    } finally {
+                        if (conn != null) conn.disconnect();
+                    }
+                }
+            });
+        } catch (Exception ignored) {
+            // ログアウト失敗でも端末側のトークンは捨てる
+        }
+    }
+
+    /** 管理セッションで曲を削除する */
+    public static void adminDeleteSong(Context c, final String id,
+                                       final String token)
+            throws Exception {
+        withFallback(c, true, new Attempt<Boolean>() {
+            public Boolean run(String base, Phase phase) throws Exception {
+                HttpURLConnection conn = null;
+                try {
+                    conn = open(SynSpace.deleteSongUrl(base, id), "DELETE");
+                    conn.setRequestProperty("Authorization",
+                        "Bearer " + token);
+                    conn.connect();
+                    phase.sent = true;
+                    int code = conn.getResponseCode();
+                    if (code != 200 && code != 204)
+                        throw httpError(conn, code);
+                    return Boolean.TRUE;
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+        });
+    }
+
     // ---------- サーバーURL設定ダイアログ ----------
     /**
      * サーバーURL設定。保存したら onChanged を呼ぶ（null可）。
@@ -529,7 +617,7 @@ public class SynSpaceUi {
         note.setTextSize(12);
         note.setPadding(0, dp(activity, 8), 0, 0);
         note.setText(L(
-            "投稿すると、タイトル・作者名・WAV（と.sdpを付けた場合は"
+            "投稿すると、タイトル・作者名・WAV（と.sdpjを付けた場合は"
                 + "プロジェクト）がこのサーバーへ送られます。"
                 + "空欄で保存するとデフォルト（"
                 + SynSpace.DEFAULT_BASE_URL + "）に戻ります。"
@@ -539,7 +627,7 @@ public class SynSpaceUi {
                 + "そのURLだけを使います。平文httpは上記アドレス以外"
                 + "使えないので、httpsのURLにしてください。",
             "When you post, the title, author name and WAV (plus the "
-                + "project .sdp if included) are sent to this server. "
+                + "project .sdpj if included) are sent to this server. "
                 + "Save an empty field to return to the default ("
                 + SynSpace.DEFAULT_BASE_URL + "). With the default, if "
                 + "it cannot be reached the app automatically falls "
@@ -600,12 +688,13 @@ public class SynSpaceUi {
 
     // ---------- 投稿（進捗ダイアログ付き） ----------
     /**
-     * WAV（と任意で.sdp）を投稿する。進捗表示・キャンセル可。
+     * WAV（と任意で.sdpj）を投稿する。進捗表示・キャンセル可。
      * 成功/失敗/キャンセルはトーストで知らせ、成功時は onSuccess。
      */
     public static void postWithProgress(final Activity activity,
                                         final String title,
                                         final String author,
+                                        final String singer,
                                         final byte[] wav,
                                         final byte[] sdp,
                                         final Runnable onSuccess) {
@@ -643,7 +732,7 @@ public class SynSpaceUi {
             public void run() {
                 String error = null;
                 try {
-                    postSong(activity, title, author, wav, sdp,
+                    postSong(activity, title, author, singer, wav, sdp,
                         new Transfer() {
                             public void onProgress(final long done,
                                                    final long total) {
