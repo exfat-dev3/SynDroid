@@ -23,7 +23,9 @@ import java.util.Set;
 /**
  * SynSpace の通信・共通UI担当（OTA の UpdateUi と同じ方式）。
  * 通信先は設定されたSynSpaceサーバー（デフォルトは
- * SynSpace.DEFAULT_BASE_URL）のみ。投稿時はタイトル・作者名・
+ * SynSpace.DEFAULT_BASE_URL）のみ。デフォルト使用時は到達不能の
+ * 場合に限り SynSpace.FALLBACK_BASE_URL（Waydroidブリッジ）へ
+ * フォールバックする。投稿時はタイトル・作者名・
  * WAV（と任意で.sdp）がそのサーバーへ送られる。
  * 純ロジック（URL正規化・JSON解析/生成）は SynSpace。
  */
@@ -31,6 +33,8 @@ public class SynSpaceUi {
     static final String PREF_URL = "synSpaceUrl";
     static final String PREF_AUTHOR = "synSpaceAuthor";
     static final String PREF_LIKED = "synSpaceLiked";
+    /** 前回成功した接続候補（デフォルト使用時の優先順位用） */
+    static final String PREF_PREFERRED = "synSpacePreferredUrl";
 
     /** 一覧・エラー等の小さいJSONの上限 */
     static final int MAX_JSON_BYTES = 2 * 1024 * 1024;
@@ -185,110 +189,182 @@ public class SynSpaceUi {
             }
             in.close();
             return bos.toByteArray();
-        } catch (Exception e) {
-            throw friendly(e);
         } finally {
             if (conn != null) conn.disconnect();
         }
     }
 
     // ---------- API（ワーカースレッド用） ----------
+    /**
+     * 1候補への試行。phase.sent が true になった後の失敗は
+     * 「送信開始後」とみなす（投稿・いいねの二重送信防止）。
+     */
+    interface Attempt<T> {
+        T run(String base, Phase phase) throws Exception;
+    }
+    static class Phase { boolean sent = false; }
+
+    /**
+     * 候補を順に試す。次の候補へ進むのは、到達不能系の例外
+     * （SynSpace.isUnreachable）で、かつ preSendOnly の場合は
+     * 送信開始前の失敗のときだけ。HTTPエラー応答（4xx/5xx）では
+     * フォールバックしない。成功した候補は保存して次回優先する。
+     */
+    static <T> T withFallback(Context c, boolean preSendOnly,
+                              Attempt<T> attempt) throws Exception {
+        java.util.List<String> candidates = SynSpace.candidateBaseUrls(
+            prefs(c).getString(PREF_URL, ""),
+            prefs(c).getString(PREF_PREFERRED, ""));
+        Exception last = null;
+        for (int i = 0; i < candidates.size(); i++) {
+            Phase phase = new Phase();
+            try {
+                T result = attempt.run(candidates.get(i), phase);
+                if (candidates.size() > 1)
+                    prefs(c).edit().putString(PREF_PREFERRED,
+                        candidates.get(i)).apply();
+                return result;
+            } catch (Exception e) {
+                last = e;
+                boolean canRetry = i + 1 < candidates.size()
+                    && SynSpace.isUnreachable(e)
+                    && !(preSendOnly && phase.sent)
+                    && !"cancelled".equals(e.getMessage());
+                if (!canRetry) break;
+            }
+        }
+        throw friendly(last);
+    }
+
     public static SynSpace.SongList fetchSongs(Context c, int offset)
             throws Exception {
-        HttpURLConnection conn = null;
-        try {
-            conn = open(SynSpace.songsUrl(baseUrl(c), offset,
-                SynSpace.PAGE_LIMIT), "GET");
-            int code = conn.getResponseCode();
-            if (code != 200) throw httpError(conn, code);
-            return SynSpace.parseSongs(
-                readText(conn.getInputStream(), MAX_JSON_BYTES));
-        } catch (Exception e) {
-            throw friendly(e);
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
+        return withFallback(c, false, new Attempt<SynSpace.SongList>() {
+            public SynSpace.SongList run(String base, Phase phase)
+                    throws Exception {
+                HttpURLConnection conn = null;
+                try {
+                    conn = open(SynSpace.songsUrl(base, offset,
+                        SynSpace.PAGE_LIMIT), "GET");
+                    int code = conn.getResponseCode();
+                    if (code != 200) throw httpError(conn, code);
+                    return SynSpace.parseSongs(
+                        readText(conn.getInputStream(), MAX_JSON_BYTES));
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+        });
     }
 
-    public static byte[] fetchAudio(Context c, String id,
-                                    Transfer transfer) throws Exception {
-        return download(SynSpace.audioUrl(baseUrl(c), id),
-            MAX_AUDIO_BYTES, transfer);
+    public static byte[] fetchAudio(Context c, final String id,
+                                    final Transfer transfer)
+            throws Exception {
+        return withFallback(c, false, new Attempt<byte[]>() {
+            public byte[] run(String base, Phase phase) throws Exception {
+                return download(SynSpace.audioUrl(base, id),
+                    MAX_AUDIO_BYTES, transfer);
+            }
+        });
     }
 
-    public static byte[] fetchProject(Context c, String id,
-                                      Transfer transfer) throws Exception {
-        return download(SynSpace.projectUrl(baseUrl(c), id),
-            MAX_PROJECT_BYTES, transfer);
+    public static byte[] fetchProject(Context c, final String id,
+                                      final Transfer transfer)
+            throws Exception {
+        return withFallback(c, false, new Attempt<byte[]>() {
+            public byte[] run(String base, Phase phase) throws Exception {
+                return download(SynSpace.projectUrl(base, id),
+                    MAX_PROJECT_BYTES, transfer);
+            }
+        });
     }
 
-    /** いいねを送り、更新後のいいね数を返す */
-    public static int like(Context c, String id) throws Exception {
-        HttpURLConnection conn = null;
-        try {
-            conn = open(SynSpace.likeUrl(baseUrl(c), id), "POST");
-            conn.setDoOutput(true);
-            conn.setFixedLengthStreamingMode(0);
-            conn.getOutputStream().close();
-            int code = conn.getResponseCode();
-            if (code != 200 && code != 201) throw httpError(conn, code);
-            return SynSpace.parseLikes(
-                readText(conn.getInputStream(), MAX_JSON_BYTES));
-        } catch (Exception e) {
-            throw friendly(e);
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
+    /** いいねを送り、更新後のいいね数を返す（送信開始後の失敗では再送しない） */
+    public static int like(Context c, final String id) throws Exception {
+        Integer result = withFallback(c, true, new Attempt<Integer>() {
+            public Integer run(String base, Phase phase) throws Exception {
+                HttpURLConnection conn = null;
+                try {
+                    conn = open(SynSpace.likeUrl(base, id), "POST");
+                    conn.setDoOutput(true);
+                    conn.setFixedLengthStreamingMode(0);
+                    conn.connect();  // 接続確立前の失敗だけフォールバック可
+                    phase.sent = true;
+                    conn.getOutputStream().close();
+                    int code = conn.getResponseCode();
+                    if (code != 200 && code != 201)
+                        throw httpError(conn, code);
+                    return Integer.valueOf(SynSpace.parseLikes(
+                        readText(conn.getInputStream(), MAX_JSON_BYTES)));
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+        });
+        return result.intValue();
     }
 
     /**
      * 曲を投稿する。WAV/.sdp は base64 化しながら少しずつ書き、
      * 全体を1つの文字列にしない。キャンセル時は "cancelled" 例外。
      * 戻り値はサーバーが返した id（無ければ空文字）。
+     * フォールバックは接続確立前（connect失敗等）のみで、
+     * 送信開始後は二重投稿を避けるため別候補へ再送しない。
      */
-    public static String postSong(Context c, String title, String author,
-                                  byte[] wav, byte[] sdp,
-                                  Transfer transfer,
-                                  HttpURLConnection[] connRef)
+    public static String postSong(Context c, final String title,
+                                  final String author,
+                                  final byte[] wav, final byte[] sdp,
+                                  final Transfer transfer,
+                                  final HttpURLConnection[] connRef)
             throws Exception {
-        boolean hasSdp = sdp != null && sdp.length > 0;
-        long total = SynSpace.postJsonLength(title, author,
+        final boolean hasSdp = sdp != null && sdp.length > 0;
+        final long total = SynSpace.postJsonLength(title, author,
             wav.length, hasSdp ? sdp.length : 0);
-        HttpURLConnection conn = null;
         try {
-            conn = open(SynSpace.postSongUrl(baseUrl(c)), "POST");
-            if (connRef != null) connRef[0] = conn;
-            conn.setReadTimeout(60000);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type",
-                "application/json; charset=utf-8");
-            conn.setFixedLengthStreamingMode(total);
-            OutputStream out = conn.getOutputStream();
-            long[] done = {0};
-            writePart(out, SynSpace.postJsonPrefix(title, author)
-                .getBytes("UTF-8"), done, total, transfer);
-            writeBase64(out, wav, done, total, transfer);
-            writePart(out, SynSpace.postJsonMiddle(hasSdp)
-                .getBytes("UTF-8"), done, total, transfer);
-            if (hasSdp) {
-                writeBase64(out, sdp, done, total, transfer);
-                writePart(out, SynSpace.postJsonSuffix()
-                    .getBytes("UTF-8"), done, total, transfer);
-            }
-            out.flush();
-            out.close();
-            if (transfer != null && transfer.isCancelled())
-                throw new IOException("cancelled");
-            int code = conn.getResponseCode();
-            if (code != 200 && code != 201) throw httpError(conn, code);
-            String body = readText(conn.getInputStream(), MAX_JSON_BYTES);
-            return SynSpace.parseCreatedId(body);
+            return withFallback(c, true, new Attempt<String>() {
+                public String run(String base, Phase phase)
+                        throws Exception {
+                    HttpURLConnection conn = null;
+                    try {
+                        conn = open(SynSpace.postSongUrl(base), "POST");
+                        if (connRef != null) connRef[0] = conn;
+                        conn.setReadTimeout(60000);
+                        conn.setDoOutput(true);
+                        conn.setRequestProperty("Content-Type",
+                            "application/json; charset=utf-8");
+                        conn.setFixedLengthStreamingMode(total);
+                        conn.connect();  // ここまでの失敗だけフォールバック可
+                        phase.sent = true;
+                        OutputStream out = conn.getOutputStream();
+                        long[] done = {0};
+                        writePart(out, SynSpace.postJsonPrefix(title, author)
+                            .getBytes("UTF-8"), done, total, transfer);
+                        writeBase64(out, wav, done, total, transfer);
+                        writePart(out, SynSpace.postJsonMiddle(hasSdp)
+                            .getBytes("UTF-8"), done, total, transfer);
+                        if (hasSdp) {
+                            writeBase64(out, sdp, done, total, transfer);
+                            writePart(out, SynSpace.postJsonSuffix()
+                                .getBytes("UTF-8"), done, total, transfer);
+                        }
+                        out.flush();
+                        out.close();
+                        if (transfer != null && transfer.isCancelled())
+                            throw new IOException("cancelled");
+                        int code = conn.getResponseCode();
+                        if (code != 200 && code != 201)
+                            throw httpError(conn, code);
+                        String body = readText(conn.getInputStream(),
+                            MAX_JSON_BYTES);
+                        return SynSpace.parseCreatedId(body);
+                    } finally {
+                        if (conn != null) conn.disconnect();
+                    }
+                }
+            });
         } catch (Exception e) {
             if (transfer != null && transfer.isCancelled())
                 throw new IOException("cancelled");
-            throw friendly(e);
-        } finally {
-            if (conn != null) conn.disconnect();
+            throw e;
         }
     }
 
@@ -345,12 +421,20 @@ public class SynSpaceUi {
                 + "プロジェクト）がこのサーバーへ送られます。"
                 + "空欄で保存するとデフォルト（"
                 + SynSpace.DEFAULT_BASE_URL + "）に戻ります。"
-                + "平文httpは使えないので、httpsのURLにしてください。",
+                + "デフォルトのときは、接続できない場合に同一PC内の"
+                + "Waydroid用アドレス（" + SynSpace.FALLBACK_BASE_URL
+                + "）へ自動で切り替えます。手動で設定したURLは"
+                + "そのURLだけを使います。平文httpは上記アドレス以外"
+                + "使えないので、httpsのURLにしてください。",
             "When you post, the title, author name and WAV (plus the "
                 + "project .sdp if included) are sent to this server. "
                 + "Save an empty field to return to the default ("
-                + SynSpace.DEFAULT_BASE_URL + "). Plain http is not "
-                + "allowed; please use an https URL."));
+                + SynSpace.DEFAULT_BASE_URL + "). With the default, if "
+                + "it cannot be reached the app automatically falls "
+                + "back to the same-PC Waydroid address ("
+                + SynSpace.FALLBACK_BASE_URL + "); a manually set URL "
+                + "is used alone. Plain http is not allowed except "
+                + "for that address; please use an https URL."));
         form.addView(note);
 
         new AlertDialog.Builder(activity)
@@ -361,7 +445,8 @@ public class SynSpaceUi {
                     public void onClick(DialogInterface d, int w) {
                         String raw = input.getText().toString().trim();
                         if (raw.isEmpty()) {
-                            prefs(activity).edit().remove(PREF_URL).apply();
+                            prefs(activity).edit().remove(PREF_URL)
+                                .remove(PREF_PREFERRED).apply();
                             AppToast.show(activity, L(
                                 "デフォルトのサーバーに戻しました",
                                 "Back to the default server"));
@@ -377,7 +462,8 @@ public class SynSpaceUi {
                             return;
                         }
                         prefs(activity).edit()
-                            .putString(PREF_URL, normalized).apply();
+                            .putString(PREF_URL, normalized)
+                            .remove(PREF_PREFERRED).apply();
                         AppToast.show(activity, L(
                             "サーバーURLを保存しました: ",
                             "Server URL saved: ") + normalized);

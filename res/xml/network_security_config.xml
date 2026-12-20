@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 平文httpは全面禁止。SynSpaceデフォルトサーバーはTailscale Funnelのhttps。
+<!-- 平文httpは原則禁止。例外はSynSpaceのWaydroidフォールバック先
+     192.168.240.1（同一PC内のWaydroidブリッジIP）のみ。
+     デフォルトサーバー（Tailscale Funnel）はhttps。
      設定でサーバーURLを変更する場合もhttpsのURLが必要。 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.240.1</domain>
+    </domain-config>
 </network-security-config>

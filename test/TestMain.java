@@ -1476,38 +1476,40 @@ public class TestMain {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
             // v1.3.7 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 25 && notes.get(0).version.equals("2.2.0")
-                && notes.get(1).version.equals("2.1.1")
-                && notes.get(2).version.equals("2.1.0")
-                && notes.get(3).version.equals("2.0.2")
-                && notes.get(4).version.equals("2.0.1")
-                && notes.get(5).version.equals("2.0.0")
-                && notes.get(6).version.equals("1.4.0-beta.7")
-                && notes.get(7).version.equals("1.4.0-beta.6")
-                && notes.get(8).version.equals("1.4.0-beta.5")
-                && notes.get(9).version.equals("1.4.0-beta.4")
-                && notes.get(10).version.equals("1.4.0-beta.3")
-                && notes.get(11).version.equals("1.4.0-beta.2")
-                && notes.get(12).version.equals("1.4.0-beta.1")
-                && notes.get(13).version.equals("1.3.7")
-                && notes.get(14).version.equals("1.3.6")
-                && notes.get(15).version.equals("1.3.5")
-                && notes.get(16).version.equals("1.3.4")
-                && notes.get(17).version.equals("1.3.3")
-                && notes.get(18).version.equals("1.3.2")
-                && notes.get(19).version.equals("1.3.1")
-                && notes.get(20).version.equals("1.3")
-                && notes.get(21).version.equals("1.2.1")
-                && notes.get(22).version.equals("1.2")
-                && notes.get(23).version.equals("1.1-pre")
-                && notes.get(24).version.equals("1.0")
-                && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty()
-                && !notes.get(4).ja.isEmpty() && !notes.get(4).en.isEmpty(),
+                notes.size() == 26 && notes.get(0).version.equals("2.2.1")
+                && notes.get(1).version.equals("2.2.0")
+                && notes.get(2).version.equals("2.1.1")
+                && notes.get(3).version.equals("2.1.0")
+                && notes.get(4).version.equals("2.0.2")
+                && notes.get(5).version.equals("2.0.1")
+                && notes.get(6).version.equals("2.0.0")
+                && notes.get(7).version.equals("1.4.0-beta.7")
+                && notes.get(8).version.equals("1.4.0-beta.6")
+                && notes.get(9).version.equals("1.4.0-beta.5")
+                && notes.get(10).version.equals("1.4.0-beta.4")
+                && notes.get(11).version.equals("1.4.0-beta.3")
+                && notes.get(12).version.equals("1.4.0-beta.2")
+                && notes.get(13).version.equals("1.4.0-beta.1")
+                && notes.get(14).version.equals("1.3.7")
+                && notes.get(15).version.equals("1.3.6")
+                && notes.get(16).version.equals("1.3.5")
+                && notes.get(17).version.equals("1.3.4")
+                && notes.get(18).version.equals("1.3.3")
+                && notes.get(19).version.equals("1.3.2")
+                && notes.get(20).version.equals("1.3.1")
+                && notes.get(21).version.equals("1.3")
+                && notes.get(22).version.equals("1.2.1")
+                && notes.get(23).version.equals("1.2")
+                && notes.get(24).version.equals("1.1-pre")
+                && notes.get(25).version.equals("1.0")
+                && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty()
+                && !notes.get(5).ja.isEmpty() && !notes.get(5).en.isEmpty(),
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("2.2.0")
-                && ReleaseNotes.VERSION_CODE == 39
+                && ReleaseNotes.VERSION_NAME.equals("2.2.1")
+                && ReleaseNotes.VERSION_CODE == 40
+                && ReleaseNotes.text(false).contains("v2.2.1")
                 && ReleaseNotes.text(false).contains("v2.2.0")
                 && ReleaseNotes.text(false).contains("v2.1.1")
                 && ReleaseNotes.text(false).contains("v2.0.0")
@@ -2789,6 +2791,56 @@ public class TestMain {
             java.util.LinkedHashSet<String> liked =
                 new java.util.LinkedHashSet<String>();
             liked.add("a1"); liked.add("b2");
+            // フォールバック候補: デフォルト時のみ複数、手動URLは単独
+            check("synspace-candidates-default",
+                SynSpace.candidateBaseUrls("", "").size() == 2
+                && SynSpace.DEFAULT_BASE_URL.equals(
+                    SynSpace.candidateBaseUrls("", "").get(0))
+                && SynSpace.FALLBACK_BASE_URL.equals(
+                    SynSpace.candidateBaseUrls("", "").get(1))
+                && SynSpace.candidateBaseUrls("not a url", null).size() == 2
+                && SynSpace.candidateBaseUrls(
+                    SynSpace.DEFAULT_BASE_URL + "/", "").size() == 2,
+                String.valueOf(SynSpace.candidateBaseUrls("", "")));
+            check("synspace-candidates-manual-single",
+                SynSpace.candidateBaseUrls(
+                    "https://example.ts.net/", "").size() == 1
+                && "https://example.ts.net".equals(
+                    SynSpace.candidateBaseUrls(
+                        "https://example.ts.net/",
+                        SynSpace.FALLBACK_BASE_URL).get(0)),
+                String.valueOf(SynSpace.candidateBaseUrls(
+                    "https://example.ts.net/", "")));
+            check("synspace-candidates-preferred-first",
+                SynSpace.FALLBACK_BASE_URL.equals(
+                    SynSpace.candidateBaseUrls("",
+                        SynSpace.FALLBACK_BASE_URL).get(0))
+                && SynSpace.DEFAULT_BASE_URL.equals(
+                    SynSpace.candidateBaseUrls("",
+                        SynSpace.FALLBACK_BASE_URL).get(1))
+                && SynSpace.DEFAULT_BASE_URL.equals(
+                    SynSpace.candidateBaseUrls("",
+                        "https://unrelated.example").get(0)),
+                String.valueOf(SynSpace.candidateBaseUrls("",
+                    SynSpace.FALLBACK_BASE_URL)));
+            // 到達不能判定: 接続系のみtrue、HTTPエラー等の通常IOExceptionはfalse
+            check("synspace-unreachable",
+                SynSpace.isUnreachable(
+                    new java.net.ConnectException("refused"))
+                && SynSpace.isUnreachable(
+                    new java.net.UnknownHostException("x"))
+                && SynSpace.isUnreachable(
+                    new java.net.SocketTimeoutException("t"))
+                && SynSpace.isUnreachable(
+                    new java.net.NoRouteToHostException("r"))
+                && SynSpace.isUnreachable(new java.io.IOException("wrap",
+                    new java.net.ConnectException("refused")))
+                && !SynSpace.isUnreachable(
+                    new java.io.IOException("HTTP 500"))
+                && !SynSpace.isUnreachable(
+                    new java.io.IOException("cancelled"))
+                && !SynSpace.isUnreachable(null),
+                "");
             check("synspace-liked-roundtrip",
                 SynSpace.deserializeLiked(
                     SynSpace.serializeLiked(liked)).equals(liked)

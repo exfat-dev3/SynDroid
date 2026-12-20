@@ -22,7 +22,10 @@ SynDroid は、ユーザーの個人情報を収集しません（SynSpaceへ投
   歌唱・編集・LineUnU等の機能はオフラインで動作します。
 - SynSpaceの通信先は、デフォルトでは開発者のSynSpaceサーバー
   （`https://nmakadt-diginnos-pc.tail8adbc1.ts.net`、Tailscale Funnelで公開）です。設定でサーバーURLを変更した
-  場合は、そのURLのサーバーが通信先になります。曲を投稿すると、
+  場合は、そのURLのサーバーが通信先になります。デフォルト使用時に
+  Funnelのhttpsへ到達できない場合に限り、同一PC内のWaydroid等向け
+  アドレス（`http://192.168.240.1:8940`、平文httpの許可はこの
+  アドレスのみ）へ自動で切り替わります。曲を投稿すると、
   タイトル・作者名・WAV（と付けた場合はプロジェクト .sdp）が
   そのサーバーへ送られ、公開されます。一覧・再生・いいねでは
   曲の取得といいねの送信だけを行います。いいね済みの記録は
@@ -49,7 +52,11 @@ server you post to; see below).
   LineUnU and other features work fully offline.
 - SynSpace talks to the developer's SynSpace server by default
   (`https://nmakadt-diginnos-pc.tail8adbc1.ts.net`, published via Tailscale Funnel). If you change the server URL in
-  Settings, that server becomes the destination instead. When you
+  Settings, that server becomes the destination instead. With the
+  default server, only when the Funnel https address cannot be
+  reached, the app automatically falls back to the same-PC Waydroid
+  address (`http://192.168.240.1:8940`; plain http is allowed only
+  for that address). When you
   post a song, the title, author name and WAV (plus the project .sdp
   if included) are sent to that server and published. Listing,
   playing and liking only fetch songs and send likes. Your liked-song

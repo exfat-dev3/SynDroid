@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 39;
-    public static final String VERSION_NAME = "2.2.0";
+    public static final int VERSION_CODE = 40;
+    public static final String VERSION_NAME = "2.2.1";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("2.2.1",
+            "・SynSpaceの接続修正: 同一PC内のWaydroid等でデフォルトサーバー（Funnelのhttps）に届かない環境では、到達できない場合に限り同一PC内向けアドレス（http://192.168.240.1:8940）へ自動で切り替えるようにしました（一覧・再生・プロジェクト・いいね・投稿すべて。投稿は送信開始前の接続失敗のときだけ切り替え、二重投稿しません）。一度つながった候補は次回から優先します。サーバーURLを手動設定している場合はそのURLだけを使い、切り替えません。平文httpの許可は上記アドレスのみです",
+            "\u2022 Fixed SynSpace connectivity: in environments where the default server (Funnel https) cannot be reached, such as Waydroid on the same PC, the app now automatically falls back to the same-PC address (http://192.168.240.1:8940) only when the default is unreachable (list, playback, project, like and post; posting only falls back on connection failure before sending, so it never double-posts). The candidate that worked is preferred next time. If you set a server URL manually, only that URL is used. Plain http is allowed only for that address"));
         list.add(new Entry("2.2.0",
             "・SynSpaceを追加: 作った歌を公開できる広場です。スタート画面の「SynSpace」からみんなの投稿を聞けます（一覧・再生/停止・いいね・プロジェクト(.sdp)を開く）。投稿はエディターの「その他」タブの「SynSpaceに投稿」から、タイトル・作者名を入れてWAV（と任意で.sdp）を送れます（進捗表示・キャンセル可）\n・SynSpaceのサーバーURLは設定で変更できます（デフォルトは開発者のサーバー）。投稿するとタイトル・作者名・WAV（と付けた場合は.sdp）がそのサーバーへ送られます。いいね済みは端末に記録して二重いいねを防ぎます",
             "\u2022 Added SynSpace, a place to share your songs. Open SynSpace from the home screen to listen to everyone's posts (list, play/stop, like, and open the project .sdp). Post from Post to SynSpace in the editor's More tab with a title and author name; the WAV (and optionally the .sdp) is uploaded with progress and cancel\n\u2022 The SynSpace server URL can be changed in Settings (default: the developer's server). Posting sends the title, author name and WAV (plus the .sdp if included) to that server. Likes are remembered on your device to prevent double-liking"));

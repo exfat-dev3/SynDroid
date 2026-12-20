@@ -28,6 +28,15 @@ public class SynSpace {
      */
     public static final String DEFAULT_BASE_URL = "https://nmakadt-diginnos-pc.tail8adbc1.ts.net";
 
+    /**
+     * デフォルトサーバーへのフォールバック先（同一PC内のWaydroid用）。
+     * Waydroid内ではFunnel URLがMagicDNSでTailscale IPに解決され、
+     * tailscaledの443へブリッジ経由で届かないため、デフォルト使用時に
+     * 到達不能だった場合だけ、WaydroidブリッジIPの平文httpへ切り替える。
+     * 平文httpの許可は network security config でこのホストのみに限定。
+     */
+    public static final String FALLBACK_BASE_URL = "http://192.168.240.1:8940";
+
     /** 一覧の1ページ件数 */
     public static final int PAGE_LIMIT = 50;
 
@@ -115,6 +124,53 @@ public class SynSpace {
     public static String baseUrlOrDefault(String saved) {
         String n = normalizeBaseUrl(saved);
         return n != null ? n : DEFAULT_BASE_URL;
+    }
+
+    /**
+     * 接続候補のベースURL一覧（試す順）。
+     * デフォルト使用時（未設定・不正・デフォルトと同一の保存値）のみ
+     * [Funnel https, ブリッジフォールバック] の複数候補を返し、
+     * preferred（前回成功した候補）が候補内にあれば先頭へ繰り上げる
+     * （毎回タイムアウト待ちしないため）。
+     * ユーザーが手動設定したURL（デフォルトと異なる保存値）は
+     * その1件だけを返し、フォールバックしない。
+     */
+    public static List<String> candidateBaseUrls(String saved,
+                                                 String preferred) {
+        List<String> out = new ArrayList<String>();
+        String n = normalizeBaseUrl(saved);
+        if (n != null && !n.equals(DEFAULT_BASE_URL)) {
+            out.add(n);
+            return out;
+        }
+        String pref = normalizeBaseUrl(preferred);
+        if (FALLBACK_BASE_URL.equals(pref)) {
+            out.add(FALLBACK_BASE_URL);
+            out.add(DEFAULT_BASE_URL);
+        } else {
+            out.add(DEFAULT_BASE_URL);
+            out.add(FALLBACK_BASE_URL);
+        }
+        return out;
+    }
+
+    /**
+     * 「サーバーへ到達できなかった」系の例外か（フォールバック可否判定）。
+     * 接続拒否・名前解決失敗・タイムアウト・経路なし等のみ true。
+     * HTTPエラー応答（4xx/5xx）や解析エラー等の通常IOExceptionは false
+     * （サーバーには届いているので別候補へ切り替えない）。
+     */
+    public static boolean isUnreachable(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof java.net.ConnectException
+                    || t instanceof java.net.UnknownHostException
+                    || t instanceof java.net.SocketTimeoutException
+                    || t instanceof java.net.NoRouteToHostException
+                    || t instanceof java.net.PortUnreachableException)
+                return true;
+            if (t.getCause() == t) break;
+        }
+        return false;
     }
 
     public static String songsUrl(String base, int offset, int limit) {
