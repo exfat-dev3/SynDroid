@@ -21,6 +21,9 @@ public class SynSpaceActivity extends Activity {
     final List<SynSpace.Song> songs = new ArrayList<SynSpace.Song>();
     int total = 0;
     boolean loading = false;
+    boolean refreshPending = false;
+    int playSeq = 0;  // 再生ダウンロードの世代（古い結果を捨てる）
+    static final int MAX_DISPLAYED = 1000;
     LinearLayout listContainer;
     TextView statusLabel;
     Button refreshBtn;
@@ -146,7 +149,7 @@ public class SynSpaceActivity extends Activity {
 
     // ---------- 一覧 ----------
     void refresh() {
-        if (loading) return;
+        if (loading) { refreshPending = true; return; }
         stopPlayer();
         songs.clear();
         total = 0;
@@ -167,21 +170,46 @@ public class SynSpaceActivity extends Activity {
                     loading = false;
                     if (refreshBtn != null) refreshBtn.setEnabled(true);
                     if (destroyed) return;
+                    if (refreshPending) {
+                        refreshPending = false;
+                        refresh();
+                        return;
+                    }
                     if (offset == 0) songs.clear();
-                    songs.addAll(result.songs);
+                    // ページ境界のずれや細工応答で同じ曲が重ならないよう
+                    // idで重複を除き、表示件数にも上限を付ける
+                    java.util.HashSet<String> have =
+                        new java.util.HashSet<String>();
+                    for (SynSpace.Song s0 : songs) have.add(s0.id);
+                    for (SynSpace.Song s0 : result.songs) {
+                        if (songs.size() >= MAX_DISPLAYED) break;
+                        if (have.add(s0.id)) songs.add(s0);
+                    }
                     total = result.total;
                     renderList();
-                    statusLabel.setText(songs.isEmpty()
+                    String route = SynSpaceUi.fallbackInUse(
+                        SynSpaceActivity.this)
+                        ? L("（同一PC内アドレス・平文httpで接続中）",
+                            " (connected via the same-PC plain-http "
+                                + "address)")
+                        : "";
+                    statusLabel.setText((songs.isEmpty()
                         ? L("まだ投稿がありません。最初の1曲を投稿してみよう！",
                             "No songs yet. Post the first one!")
                         : L(songs.size() + " / " + total + " 曲",
-                            songs.size() + " / " + total + " song(s)"));
+                            songs.size() + " / " + total
+                                + " song(s)")) + route);
                 } });
             } catch (final Exception e) {
                 runOnUiThread(new Runnable() { public void run() {
                     loading = false;
                     if (refreshBtn != null) refreshBtn.setEnabled(true);
                     if (destroyed) return;
+                    if (refreshPending) {
+                        refreshPending = false;
+                        refresh();
+                        return;
+                    }
                     renderList();
                     String msg = e.getMessage() != null ? e.getMessage()
                         : e.getClass().getSimpleName();
@@ -202,10 +230,11 @@ public class SynSpaceActivity extends Activity {
         listContainer.removeAllViews();
         java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
             "yyyy/MM/dd HH:mm", Locale.getDefault());
+        java.util.Set<String> liked = SynSpaceUi.likedIds(this);
         for (final SynSpace.Song song : songs) {
-            listContainer.addView(songCard(song, fmt));
+            listContainer.addView(songCard(song, fmt, liked));
         }
-        if (songs.size() < total) {
+        if (songs.size() < total && songs.size() < MAX_DISPLAYED) {
             moreBtn = flatButton(L("もっと見る", "Load more"),
                 new View.OnClickListener() {
                     public void onClick(View v) { loadPage(songs.size()); }
@@ -219,7 +248,8 @@ public class SynSpaceActivity extends Activity {
     }
 
     View songCard(final SynSpace.Song song,
-                  java.text.SimpleDateFormat fmt) {
+                  java.text.SimpleDateFormat fmt,
+                  java.util.Set<String> likedIds) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(14), dp(10), dp(14), dp(10));
@@ -232,6 +262,8 @@ public class SynSpaceActivity extends Activity {
         TextView title = new TextView(this);
         title.setText(song.title.isEmpty()
             ? L("（無題）", "(Untitled)") : song.title);
+        title.setMaxLines(2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setTextSize(17);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextColor(0xFF2B2B2B);
@@ -243,6 +275,8 @@ public class SynSpaceActivity extends Activity {
         long ms = song.createdAtMs();
         meta.setText(author + (ms > 0
             ? "  ·  " + fmt.format(new Date(ms)) : ""));
+        meta.setMaxLines(1);
+        meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
         meta.setTextSize(12);
         meta.setTextColor(0xFF666666);
         card.addView(meta);
@@ -262,7 +296,7 @@ public class SynSpaceActivity extends Activity {
         row.addView(playBtn, new LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        final boolean liked = SynSpaceUi.isLiked(this, song.id);
+        final boolean liked = likedIds.contains(song.id);
         Button likeBtn = flatButton(
             (liked ? "♥ " : "♡ ") + song.likes,
             new View.OnClickListener() {
@@ -282,7 +316,7 @@ public class SynSpaceActivity extends Activity {
                 new View.OnClickListener() {
                     public void onClick(View v) { openProject(song); }
                 });
-            projBtn.setEnabled(!projectInFlight.contains(song.id));
+            projBtn.setEnabled(projectInFlight.isEmpty());
             LinearLayout.LayoutParams projLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f);
             projLp.leftMargin = dp(8);
@@ -312,6 +346,7 @@ public class SynSpaceActivity extends Activity {
         stopPlayer();
         playingId = song.id;
         playLoading = true;
+        final int seq = ++playSeq;
         renderList();
         final File cached = audioCache.get(song.id);
         if (cached != null && cached.exists()) {
@@ -319,31 +354,39 @@ public class SynSpaceActivity extends Activity {
             return;
         }
         new Thread(new Runnable() { public void run() {
+            File tmp = null;
             try {
-                byte[] wav = SynSpaceUi.fetchAudio(
-                    SynSpaceActivity.this, song.id,
+                File dir = new File(getCacheDir(), "synspace");
+                if (!dir.exists()) dir.mkdirs();
+                // 同じ曲を選び直しても書き込みが競合しないよう
+                // 一時ファイルへ落としてから差し替える
+                tmp = new File(dir, "dl-" + seq + ".tmp");
+                SynSpaceUi.fetchAudioToFile(
+                    SynSpaceActivity.this, song.id, tmp,
                     new SynSpaceUi.Transfer() {
                         public void onProgress(long done, long total) {}
                         public boolean isCancelled() {
-                            return destroyed
-                                || !song.id.equals(playingId);
+                            return destroyed || seq != playSeq;
                         }
                     });
-                File dir = new File(getCacheDir(), "synspace");
-                if (!dir.exists()) dir.mkdirs();
-                File f = new File(dir, "song-"
+                final File f = new File(dir, "song-"
                     + song.id.replaceAll("[^A-Za-z0-9._-]", "_") + ".wav");
-                FileOutputStream out = new FileOutputStream(f);
-                out.write(wav);
-                out.close();
-                audioCache.put(song.id, f);
+                if (f.exists()) f.delete();
+                if (!tmp.renameTo(f))
+                    throw new IOException("cache write failed");
+                tmp = null;
                 runOnUiThread(new Runnable() { public void run() {
-                    if (destroyed || !song.id.equals(playingId)) return;
+                    audioCache.put(song.id, f);
+                    pruneAudioCache(f);
+                    if (destroyed || seq != playSeq
+                            || !song.id.equals(playingId)) return;
                     playFile(song, f);
                 } });
             } catch (final Exception e) {
+                if (tmp != null && tmp.exists()) tmp.delete();
                 runOnUiThread(new Runnable() { public void run() {
-                    if (destroyed || !song.id.equals(playingId)) return;
+                    if (destroyed || seq != playSeq
+                            || !song.id.equals(playingId)) return;
                     playingId = null;
                     playLoading = false;
                     renderList();
@@ -364,7 +407,8 @@ public class SynSpaceActivity extends Activity {
             player.setOnPreparedListener(
                 new MediaPlayer.OnPreparedListener() {
                     public void onPrepared(MediaPlayer mp) {
-                        if (destroyed || !song.id.equals(playingId)) return;
+                        if (destroyed || mp != player
+                                || !song.id.equals(playingId)) return;
                         playLoading = false;
                         mp.start();
                         renderList();
@@ -373,6 +417,8 @@ public class SynSpaceActivity extends Activity {
             player.setOnCompletionListener(
                 new MediaPlayer.OnCompletionListener() {
                     public void onCompletion(MediaPlayer mp) {
+                        if (mp != player) return;
+                        stopPlayerKeepId();
                         if (song.id.equals(playingId)) {
                             playingId = null;
                             playLoading = false;
@@ -382,13 +428,16 @@ public class SynSpaceActivity extends Activity {
                 });
             player.setOnErrorListener(new MediaPlayer.OnErrorListener() {
                 public boolean onError(MediaPlayer mp, int what, int extra) {
-                    if (song.id.equals(playingId)) {
-                        playingId = null;
-                        playLoading = false;
-                        renderList();
-                        AppToast.showError(SynSpaceActivity.this, L(
-                            "このWAVを再生できませんでした",
-                            "Could not play this WAV"));
+                    if (mp == player) {
+                        stopPlayerKeepId();
+                        if (song.id.equals(playingId)) {
+                            playingId = null;
+                            playLoading = false;
+                            renderList();
+                            AppToast.showError(SynSpaceActivity.this, L(
+                                "このWAVを再生できませんでした",
+                                "Could not play this WAV"));
+                        }
                     }
                     return true;
                 }
@@ -412,9 +461,26 @@ public class SynSpaceActivity extends Activity {
         }
     }
     void stopPlayer() {
+        playSeq++;  // 進行中のダウンロード結果を無効化
         stopPlayerKeepId();
         playingId = null;
         playLoading = false;
+    }
+
+    /** キャッシュは直近の1曲だけ残す（容量を際限なく使わない） */
+    void pruneAudioCache(File keep) {
+        File dir = new File(getCacheDir(), "synspace");
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File f : files) {
+                if (!f.equals(keep) && f.isFile()) f.delete();
+            }
+        }
+        java.util.Iterator<Map.Entry<String, File>> it =
+            audioCache.entrySet().iterator();
+        while (it.hasNext()) {
+            if (!it.next().getValue().equals(keep)) it.remove();
+        }
     }
 
     // ---------- いいね ----------
@@ -433,7 +499,8 @@ public class SynSpaceActivity extends Activity {
                 runOnUiThread(new Runnable() { public void run() {
                     likeInFlight.remove(song.id);
                     if (destroyed) return;
-                    song.likes = likes;
+                    // -1: 件数は読めなかったがいいねは記録済み
+                    song.likes = likes >= 0 ? likes : song.likes + 1;
                     SynSpaceUi.markLiked(SynSpaceActivity.this, song.id);
                     renderList();
                     AppToast.show(SynSpaceActivity.this,
@@ -455,7 +522,8 @@ public class SynSpaceActivity extends Activity {
 
     // ---------- プロジェクトを開く ----------
     void openProject(final SynSpace.Song song) {
-        if (projectInFlight.contains(song.id)) return;
+        // 同時ダウンロードで一時ファイルを取り違えないよう1件ずつ
+        if (!projectInFlight.isEmpty()) return;
         projectInFlight.add(song.id);
         renderList();
         AppToast.show(this, L("プロジェクトをダウンロードしています…",
@@ -470,7 +538,8 @@ public class SynSpaceActivity extends Activity {
                     });
                 // 壊れたプロジェクトでエディターを開かない
                 Sdp.parse(sdp);
-                File f = new File(getCacheDir(), "synspace-open.sdp");
+                File f = new File(getCacheDir(), "synspace-open-"
+                    + song.id.replaceAll("[^A-Za-z0-9._-]", "_") + ".sdp");
                 FileOutputStream out = new FileOutputStream(f);
                 out.write(sdp);
                 out.close();

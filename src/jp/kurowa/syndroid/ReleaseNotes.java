@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 40;
-    public static final String VERSION_NAME = "2.2.1";
+    public static final int VERSION_CODE = 41;
+    public static final String VERSION_NAME = "2.2.2";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("2.2.2",
+            "・SynSpaceのセキュリティ・安定性修正: サーバー応答の上限（曲数・タイトル長・異常値）を追加し、細工された応答で固まったり落ちたりしないようにしました。リダイレクトは追わず、WAV再生はメモリに載せずファイルへ保存します（キャッシュは直近1曲のみ）\n・サーバーURLのスキーム省略時はhttpsとして扱い、平文httpの手動設定は同一PC内アドレス以外を拒否します。同一PC内アドレス（平文http）で接続中・投稿するときは画面に表示します。いいね応答が読めない場合の二重いいねも防止しました",
+            "\u2022 SynSpace security and stability fixes: caps on server responses (song count, title length, out-of-range values) so crafted responses cannot freeze or crash the app. Redirects are no longer followed, and WAV playback streams to a file instead of memory (cache keeps only the latest song)\n\u2022 A server URL without a scheme is treated as https, and manually setting plain http is rejected except for the same-PC address. When connected or about to post via the same-PC plain-http address, the app now says so on screen. Double-likes from unreadable like responses are also prevented"));
         list.add(new Entry("2.2.1",
             "・SynSpaceの接続修正: 同一PC内のWaydroid等でデフォルトサーバー（Funnelのhttps）に届かない環境では、到達できない場合に限り同一PC内向けアドレス（http://192.168.240.1:8940）へ自動で切り替えるようにしました（一覧・再生・プロジェクト・いいね・投稿すべて。投稿は送信開始前の接続失敗のときだけ切り替え、二重投稿しません）。一度つながった候補は次回から優先します。サーバーURLを手動設定している場合はそのURLだけを使い、切り替えません。平文httpの許可は上記アドレスのみです",
             "\u2022 Fixed SynSpace connectivity: in environments where the default server (Funnel https) cannot be reached, such as Waydroid on the same PC, the app now automatically falls back to the same-PC address (http://192.168.240.1:8940) only when the default is unreachable (list, playback, project, like and post; posting only falls back on connection failure before sending, so it never double-posts). The candidate that worked is preferred next time. If you set a server URL manually, only that URL is used. Plain http is allowed only for that address"));

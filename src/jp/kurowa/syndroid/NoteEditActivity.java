@@ -7218,11 +7218,21 @@ public class NoteEditActivity extends Activity {
         note.setTextSize(12);
         note.setPadding(0, dp(8), 0, 0);
         note.setText(L("タイトル・作者名・WAV"
-                + "（と付けた場合は.sdp）がSynSpaceサーバー（"
-                + SynSpaceUi.baseUrl(this) + "）へ送られます。",
-            "The title, author name and WAV (plus the .sdp if included) "
-                + "will be sent to the SynSpace server ("
-                + SynSpaceUi.baseUrl(this) + ")."));
+                + "（と付けた場合は.sdp。プロジェクト内の作者・"
+                + "コメント等の情報も含みます）がSynSpaceサーバー（"
+                + SynSpaceUi.baseUrl(this) + "）へ送られます。"
+                + (SynSpaceUi.plaintextRouteLikely(this)
+                    ? "現在は同一PC内アドレス（平文http）経由で"
+                        + "接続する見込みです。"
+                    : ""),
+            "The title, author name and WAV (plus the .sdp if included, "
+                + "which also contains project info such as author and "
+                + "comment) will be sent to the SynSpace server ("
+                + SynSpaceUi.baseUrl(this) + ")."
+                + (SynSpaceUi.plaintextRouteLikely(this)
+                    ? " It will likely connect via the same-PC "
+                        + "plain-http address."
+                    : "")));
         form.addView(note);
         AlertDialog d = new AlertDialog.Builder(this)
             .setTitle(L("🌐 SynSpaceに投稿", "🌐 Post to SynSpace"))

@@ -1476,39 +1476,40 @@ public class TestMain {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
             // v1.3.7 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 26 && notes.get(0).version.equals("2.2.1")
-                && notes.get(1).version.equals("2.2.0")
-                && notes.get(2).version.equals("2.1.1")
-                && notes.get(3).version.equals("2.1.0")
-                && notes.get(4).version.equals("2.0.2")
-                && notes.get(5).version.equals("2.0.1")
-                && notes.get(6).version.equals("2.0.0")
-                && notes.get(7).version.equals("1.4.0-beta.7")
-                && notes.get(8).version.equals("1.4.0-beta.6")
-                && notes.get(9).version.equals("1.4.0-beta.5")
-                && notes.get(10).version.equals("1.4.0-beta.4")
-                && notes.get(11).version.equals("1.4.0-beta.3")
-                && notes.get(12).version.equals("1.4.0-beta.2")
-                && notes.get(13).version.equals("1.4.0-beta.1")
-                && notes.get(14).version.equals("1.3.7")
-                && notes.get(15).version.equals("1.3.6")
-                && notes.get(16).version.equals("1.3.5")
-                && notes.get(17).version.equals("1.3.4")
-                && notes.get(18).version.equals("1.3.3")
-                && notes.get(19).version.equals("1.3.2")
-                && notes.get(20).version.equals("1.3.1")
-                && notes.get(21).version.equals("1.3")
-                && notes.get(22).version.equals("1.2.1")
-                && notes.get(23).version.equals("1.2")
-                && notes.get(24).version.equals("1.1-pre")
-                && notes.get(25).version.equals("1.0")
-                && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty()
-                && !notes.get(5).ja.isEmpty() && !notes.get(5).en.isEmpty(),
+                notes.size() == 27 && notes.get(0).version.equals("2.2.2")
+                && notes.get(1).version.equals("2.2.1")
+                && notes.get(2).version.equals("2.2.0")
+                && notes.get(3).version.equals("2.1.1")
+                && notes.get(4).version.equals("2.1.0")
+                && notes.get(5).version.equals("2.0.2")
+                && notes.get(6).version.equals("2.0.1")
+                && notes.get(7).version.equals("2.0.0")
+                && notes.get(8).version.equals("1.4.0-beta.7")
+                && notes.get(9).version.equals("1.4.0-beta.6")
+                && notes.get(10).version.equals("1.4.0-beta.5")
+                && notes.get(11).version.equals("1.4.0-beta.4")
+                && notes.get(12).version.equals("1.4.0-beta.3")
+                && notes.get(13).version.equals("1.4.0-beta.2")
+                && notes.get(14).version.equals("1.4.0-beta.1")
+                && notes.get(15).version.equals("1.3.7")
+                && notes.get(16).version.equals("1.3.6")
+                && notes.get(17).version.equals("1.3.5")
+                && notes.get(18).version.equals("1.3.4")
+                && notes.get(19).version.equals("1.3.3")
+                && notes.get(20).version.equals("1.3.2")
+                && notes.get(21).version.equals("1.3.1")
+                && notes.get(22).version.equals("1.3")
+                && notes.get(23).version.equals("1.2.1")
+                && notes.get(24).version.equals("1.2")
+                && notes.get(25).version.equals("1.1-pre")
+                && notes.get(26).version.equals("1.0")
+                && !notes.get(3).ja.isEmpty() && !notes.get(3).en.isEmpty()
+                && !notes.get(6).ja.isEmpty() && !notes.get(6).en.isEmpty(),
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("2.2.1")
-                && ReleaseNotes.VERSION_CODE == 40
+                && ReleaseNotes.VERSION_NAME.equals("2.2.2")
+                && ReleaseNotes.VERSION_CODE == 41
                 && ReleaseNotes.text(false).contains("v2.2.1")
                 && ReleaseNotes.text(false).contains("v2.2.0")
                 && ReleaseNotes.text(false).contains("v2.1.1")
@@ -2685,8 +2686,12 @@ public class TestMain {
                 && "https://example.ts.net".equals(
                     SynSpace.normalizeBaseUrl(
                         "  https://example.ts.net///  "))
-                && "http://192.168.1.5:8940".equals(
+                && "https://192.168.1.5:8940".equals(
                     SynSpace.normalizeBaseUrl("192.168.1.5:8940"))
+                && "http://192.168.240.1:8940".equals(
+                    SynSpace.normalizeBaseUrl("192.168.240.1:8940"))
+                && SynSpace.normalizeBaseUrl(
+                    "https://example.com\\@evil.example") == null
                 && "https://example.com/synspace".equals(
                     SynSpace.normalizeBaseUrl(
                         "https://example.com/synspace/?x=1")),
@@ -2840,6 +2845,52 @@ public class TestMain {
                 && !SynSpace.isUnreachable(
                     new java.io.IOException("cancelled"))
                 && !SynSpace.isUnreachable(null),
+                "");
+            // 悪意あるサーバー応答: 巨大タイトル・異常値・重複・制御文字
+            StringBuilder many = new StringBuilder("{\"songs\":[");
+            for (int i = 0; i < 500; i++) {
+                if (i > 0) many.append(',');
+                many.append("{\"id\":\"id").append(i)
+                    .append("\",\"title\":\"t\",\"likes\":1e30,")
+                    .append("\"created_at\":1e30}");
+            }
+            many.append("],\"total\":1e30}");
+            SynSpace.SongList cappedList =
+                SynSpace.parseSongs(many.toString());
+            check("synspace-parse-caps",
+                cappedList.songs.size() == SynSpace.MAX_SONGS_PER_PAGE
+                && cappedList.total == SynSpace.MAX_TOTAL
+                && cappedList.songs.get(0).likes == SynSpace.MAX_LIKES
+                && cappedList.songs.get(0).createdAtMs()
+                    == SynSpace.MAX_CREATED_AT,
+                "size=" + cappedList.songs.size()
+                    + " total=" + cappedList.total);
+            char[] bigTitle = new char[5000];
+            java.util.Arrays.fill(bigTitle, 'x');
+            SynSpace.SongList hostile = SynSpace.parseSongs(
+                "{\"songs\":[{\"id\":\"a\\nb\",\"title\":\""
+                + new String(bigTitle)
+                + "\\u202Eevil\",\"author\":\"au\\nthor\"},"
+                + "{\"id\":\"ab\",\"title\":\"dup\"}],"
+                + "\"total\":2}");
+            check("synspace-parse-hostile",
+                hostile.songs.size() == 1
+                && "ab".equals(hostile.songs.get(0).id)
+                && hostile.songs.get(0).title.length()
+                    == SynSpace.MAX_TITLE_CHARS
+                && hostile.songs.get(0).title.indexOf('\u202E') < 0
+                && "au thor".equals(hostile.songs.get(0).author),
+                hostile.songs.isEmpty() ? "empty"
+                    : hostile.songs.get(0).id + "/"
+                        + hostile.songs.get(0).title.length());
+            check("synspace-parse-clamps",
+                SynSpace.parseLikes("{\"likes\":1e30}")
+                    == SynSpace.MAX_LIKES
+                && SynSpace.parseLikes("{\"likes\":-5}") == 0
+                && SynSpace.parseError("{\"error\":\""
+                    + new String(bigTitle) + "\"}").length() == 300
+                && SynSpace.isPlaintextUrl(SynSpace.FALLBACK_BASE_URL)
+                && !SynSpace.isPlaintextUrl(SynSpace.DEFAULT_BASE_URL),
                 "");
             check("synspace-liked-roundtrip",
                 SynSpace.deserializeLiked(

@@ -14,6 +14,8 @@ import android.widget.TextView;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -40,8 +42,8 @@ public class SynSpaceUi {
     static final int MAX_JSON_BYTES = 2 * 1024 * 1024;
     /** WAVダウンロード上限（巨大応答でOOMさせない） */
     static final long MAX_AUDIO_BYTES = 128L * 1024 * 1024;
-    /** .sdpダウンロード上限 */
-    static final long MAX_PROJECT_BYTES = 64L * 1024 * 1024;
+    /** .sdpダウンロード上限（中身はproject.jsonのみの形式） */
+    static final long MAX_PROJECT_BYTES = 32L * 1024 * 1024;
 
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("syndroid", Context.MODE_PRIVATE);
@@ -63,6 +65,22 @@ public class SynSpaceUi {
     public static void saveAuthor(Context c, String author) {
         prefs(c).edit().putString(PREF_AUTHOR,
             SynSpace.sanitizeText(author, 100)).apply();
+    }
+
+    /** 次回最初に試す候補が平文httpか（投稿前の注意表示用） */
+    public static boolean plaintextRouteLikely(Context c) {
+        java.util.List<String> candidates = SynSpace.candidateBaseUrls(
+            prefs(c).getString(PREF_URL, ""),
+            prefs(c).getString(PREF_PREFERRED, ""));
+        return !candidates.isEmpty()
+            && SynSpace.isPlaintextUrl(candidates.get(0));
+    }
+    /** 前回成功した候補が平文フォールバックか（接続経路の表示用） */
+    public static boolean fallbackInUse(Context c) {
+        return SynSpace.FALLBACK_BASE_URL.equals(
+            prefs(c).getString(PREF_PREFERRED, ""))
+            && SynSpace.candidateBaseUrls(
+                prefs(c).getString(PREF_URL, ""), "").size() > 1;
     }
 
     // ---------- いいね済み（端末に記録して二重いいね防止） ----------
@@ -94,6 +112,9 @@ public class SynSpaceUi {
             (HttpURLConnection) new URL(url).openConnection();
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(30000);
+        // リダイレクトで別ホストへ誘導されない（APIは直接応答する前提。
+        // https→httpへの格下げや内部アドレスへの誘導を防ぐ）
+        conn.setInstanceFollowRedirects(false);
         conn.setRequestMethod(method);
         conn.setRequestProperty("Accept", "application/json");
         conn.setRequestProperty("User-Agent",
@@ -142,17 +163,27 @@ public class SynSpaceUi {
     }
 
     static String readText(InputStream in, int maxBytes) throws Exception {
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        byte[] buf = new byte[16384];
-        int n;
-        while ((n = in.read(buf)) > 0) {
-            bos.write(buf, 0, n);
-            if (bos.size() > maxBytes)
-                throw new IOException(L(
-                    "サーバーの応答が大きすぎます", "Response too large"));
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            // 少しずつ流し続けるサーバーでスレッドを占有されないよう
+            // 全体にも期限を付ける
+            long deadline = System.currentTimeMillis() + 60000;
+            while ((n = in.read(buf)) > 0) {
+                if (System.currentTimeMillis() > deadline)
+                    throw new IOException(L(
+                        "通信がタイムアウトしました", "Network timed out"));
+                bos.write(buf, 0, n);
+                if (bos.size() > maxBytes)
+                    throw new IOException(L(
+                        "サーバーの応答が大きすぎます",
+                        "Response too large"));
+            }
+            return new String(bos.toByteArray(), "UTF-8");
+        } finally {
+            try { in.close(); } catch (Exception ignored) {}
         }
-        in.close();
-        return new String(bos.toByteArray(), "UTF-8");
     }
 
     /** 進捗・キャンセル付きダウンロードの受け口 */
@@ -173,22 +204,30 @@ public class SynSpaceUi {
                 throw new IOException(L(
                     "ファイルが大きすぎます", "File too large"));
             InputStream in = conn.getInputStream();
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            byte[] buf = new byte[65536];
-            long done = 0;
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                if (transfer != null && transfer.isCancelled())
-                    throw new IOException("cancelled");
-                done += n;
-                if (done > maxBytes)
-                    throw new IOException(L(
-                        "ファイルが大きすぎます", "File too large"));
-                bos.write(buf, 0, n);
-                if (transfer != null) transfer.onProgress(done, total);
+            try {
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[65536];
+                long done = 0;
+                int n;
+                long deadline = System.currentTimeMillis() + 300000;
+                while ((n = in.read(buf)) > 0) {
+                    if (transfer != null && transfer.isCancelled())
+                        throw new IOException("cancelled");
+                    if (System.currentTimeMillis() > deadline)
+                        throw new IOException(L(
+                            "通信がタイムアウトしました",
+                            "Network timed out"));
+                    done += n;
+                    if (done > maxBytes)
+                        throw new IOException(L(
+                            "ファイルが大きすぎます", "File too large"));
+                    bos.write(buf, 0, n);
+                    if (transfer != null) transfer.onProgress(done, total);
+                }
+                return bos.toByteArray();
+            } finally {
+                try { in.close(); } catch (Exception ignored) {}
             }
-            in.close();
-            return bos.toByteArray();
         } finally {
             if (conn != null) conn.disconnect();
         }
@@ -256,15 +295,71 @@ public class SynSpaceUi {
         });
     }
 
-    public static byte[] fetchAudio(Context c, final String id,
-                                    final Transfer transfer)
+    /**
+     * WAVをファイルへストリーミング保存する（全体をメモリに載せない。
+     * 失敗・キャンセル時は部分ファイルを消す）。
+     */
+    public static void fetchAudioToFile(Context c, final String id,
+                                        final File dest,
+                                        final Transfer transfer)
             throws Exception {
-        return withFallback(c, false, new Attempt<byte[]>() {
-            public byte[] run(String base, Phase phase) throws Exception {
-                return download(SynSpace.audioUrl(base, id),
-                    MAX_AUDIO_BYTES, transfer);
+        withFallback(c, false, new Attempt<Boolean>() {
+            public Boolean run(String base, Phase phase) throws Exception {
+                downloadToFile(SynSpace.audioUrl(base, id),
+                    MAX_AUDIO_BYTES, transfer, dest);
+                return Boolean.TRUE;
             }
         });
+    }
+
+    static void downloadToFile(String url, long maxBytes,
+                               Transfer transfer, File dest)
+            throws Exception {
+        HttpURLConnection conn = null;
+        boolean ok = false;
+        try {
+            conn = open(url, "GET");
+            int code = conn.getResponseCode();
+            if (code != 200) throw httpError(conn, code);
+            long total = conn.getContentLength();
+            if (total > maxBytes)
+                throw new IOException(L(
+                    "ファイルが大きすぎます", "File too large"));
+            InputStream in = conn.getInputStream();
+            try {
+                OutputStream out = new FileOutputStream(dest);
+                try {
+                    byte[] buf = new byte[65536];
+                    long done = 0;
+                    int n;
+                    long deadline = System.currentTimeMillis() + 600000;
+                    while ((n = in.read(buf)) > 0) {
+                        if (transfer != null && transfer.isCancelled())
+                            throw new IOException("cancelled");
+                        if (System.currentTimeMillis() > deadline)
+                            throw new IOException(L(
+                                "通信がタイムアウトしました",
+                                "Network timed out"));
+                        done += n;
+                        if (done > maxBytes)
+                            throw new IOException(L(
+                                "ファイルが大きすぎます",
+                                "File too large"));
+                        out.write(buf, 0, n);
+                        if (transfer != null)
+                            transfer.onProgress(done, total);
+                    }
+                } finally {
+                    out.close();
+                }
+            } finally {
+                try { in.close(); } catch (Exception ignored) {}
+            }
+            ok = true;
+        } finally {
+            if (conn != null) conn.disconnect();
+            if (!ok && dest.exists()) dest.delete();
+        }
     }
 
     public static byte[] fetchProject(Context c, final String id,
@@ -293,8 +388,15 @@ public class SynSpaceUi {
                     int code = conn.getResponseCode();
                     if (code != 200 && code != 201)
                         throw httpError(conn, code);
-                    return Integer.valueOf(SynSpace.parseLikes(
-                        readText(conn.getInputStream(), MAX_JSON_BYTES)));
+                    try {
+                        return Integer.valueOf(SynSpace.parseLikes(
+                            readText(conn.getInputStream(),
+                                MAX_JSON_BYTES)));
+                    } catch (Exception parseFail) {
+                        // いいね自体は記録済み。件数が読めなくても
+                        // 再送で二重いいねしないよう -1 で知らせる
+                        return Integer.valueOf(-1);
+                    }
                 } finally {
                     if (conn != null) conn.disconnect();
                 }
@@ -394,6 +496,16 @@ public class SynSpaceUi {
         }
     }
 
+    /** 平文httpが許可される同一PC内フォールバック用ホストのURLか */
+    static boolean isFallbackHostUrl(String normalized) {
+        String prefix = "http://192.168.240.1";
+        if (normalized == null || !normalized.startsWith(prefix))
+            return false;
+        if (normalized.length() == prefix.length()) return true;
+        char c = normalized.charAt(prefix.length());
+        return c == ':' || c == '/';
+    }
+
     // ---------- サーバーURL設定ダイアログ ----------
     /**
      * サーバーURL設定。保存したら onChanged を呼ぶ（null可）。
@@ -455,6 +567,18 @@ public class SynSpaceUi {
                         }
                         String normalized =
                             SynSpace.normalizeBaseUrl(raw);
+                        if (normalized != null
+                                && SynSpace.isPlaintextUrl(normalized)
+                                && !isFallbackHostUrl(normalized)) {
+                            AppToast.showError(activity, L(
+                                "平文httpは同一PC内アドレス以外"
+                                    + "使えません。httpsのURLに"
+                                    + "してください",
+                                "Plain http is only allowed for the "
+                                    + "same-PC address. Please use an "
+                                    + "https URL"));
+                            return;
+                        }
                         if (normalized == null) {
                             AppToast.showError(activity, L(
                                 "URLの形式が正しくありません",
@@ -552,7 +676,8 @@ public class SynSpaceUi {
                 final String err = error;
                 activity.runOnUiThread(new Runnable() {
                     public void run() {
-                        dialog.dismiss();
+                        try { dialog.dismiss(); }
+                        catch (Exception ignored) {}
                         if (activity.isFinishing()) return;
                         if ("cancelled".equals(err)) {
                             AppToast.show(activity, L(
@@ -564,9 +689,14 @@ public class SynSpaceUi {
                                 "Post failed: ") + err);
                         } else {
                             saveAuthor(activity, author);
-                            AppToast.show(activity, L(
-                                "SynSpaceに投稿しました！",
-                                "Posted to SynSpace!"));
+                            AppToast.show(activity,
+                                SynSpaceUi.fallbackInUse(activity)
+                                ? L("SynSpaceに投稿しました！"
+                                        + "（同一PC内アドレス経由）",
+                                    "Posted to SynSpace! "
+                                        + "(via the same-PC address)")
+                                : L("SynSpaceに投稿しました！",
+                                    "Posted to SynSpace!"));
                             if (onSuccess != null) onSuccess.run();
                         }
                     }

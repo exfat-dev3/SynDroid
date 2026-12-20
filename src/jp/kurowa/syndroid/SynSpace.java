@@ -40,6 +40,17 @@ public class SynSpace {
     /** 一覧の1ページ件数 */
     public static final int PAGE_LIMIT = 50;
 
+    // サーバー応答（手動設定サーバー・MITM想定）を信頼しないための上限。
+    // 巨大タイトルや大量の曲でUI生成・メモリを潰されないようにする。
+    public static final int MAX_SONGS_PER_PAGE = 200;
+    public static final int MAX_ID_CHARS = 128;
+    public static final int MAX_TITLE_CHARS = 200;
+    public static final int MAX_AUTHOR_CHARS = 100;
+    public static final int MAX_LIKES = 1000000000;
+    public static final int MAX_TOTAL = 1000000;
+    /** created_at の上限（2100年のミリ秒） */
+    public static final long MAX_CREATED_AT = 4102444800000L;
+
     /** 投稿1件分 */
     public static class Song {
         public String id = "";
@@ -68,20 +79,33 @@ public class SynSpace {
 
     /**
      * サーバーURLを正規化する。前後の空白と末尾スラッシュを取り除き、
-     * スキームが無ければ http:// を補う。不正なURLなら null。
+     * スキームが無ければ https:// を補う（同一PC内フォールバック用
+     * ホスト 192.168.240.1 のときだけ http://）。不正なURLなら null。
      * 空文字は null（呼び出し側でデフォルトへ落とす）。
      */
     public static String normalizeBaseUrl(String url) {
         if (url == null) return null;
         String u = url.trim();
         if (u.isEmpty()) return null;
-        if (u.indexOf(' ') >= 0 || u.indexOf('\t') >= 0
-                || u.indexOf('\n') >= 0 || u.indexOf('\r') >= 0)
-            return null;
+        for (int i = 0; i < u.length(); i++) {
+            char c = u.charAt(i);
+            if (c <= 0x20 || c == 0x7F || c == '\\') return null;
+        }
         int schemeEnd = u.indexOf("://");
         if (schemeEnd < 0) {
-            u = "http://" + u;
-            schemeEnd = 4;
+            // スキーム省略時は https を既定にする（平文へ落とさない）。
+            // フォールバック用ホストだけは http が正規の経路。
+            String h = u;
+            int cut = h.length();
+            int sl = h.indexOf('/'); if (sl >= 0) cut = Math.min(cut, sl);
+            int qq = h.indexOf('?'); if (qq >= 0) cut = Math.min(cut, qq);
+            int ff = h.indexOf('#'); if (ff >= 0) cut = Math.min(cut, ff);
+            String hostPort0 = h.substring(0, cut);
+            int colon0 = hostPort0.lastIndexOf(':');
+            String host0 = colon0 >= 0
+                ? hostPort0.substring(0, colon0) : hostPort0;
+            u = ("192.168.240.1".equals(host0) ? "http://" : "https://") + u;
+            schemeEnd = u.indexOf("://");
         }
         String scheme = u.substring(0, schemeEnd)
             .toLowerCase(java.util.Locale.ROOT);
@@ -124,6 +148,12 @@ public class SynSpace {
     public static String baseUrlOrDefault(String saved) {
         String n = normalizeBaseUrl(saved);
         return n != null ? n : DEFAULT_BASE_URL;
+    }
+
+    /** 平文httpのURLか（投稿前の注意表示用） */
+    public static boolean isPlaintextUrl(String url) {
+        String n = normalizeBaseUrl(url);
+        return n != null && n.startsWith("http://");
     }
 
     /**
@@ -231,22 +261,30 @@ public class SynSpace {
         SongList out = new SongList();
         Object songs = m.get("songs");
         if (songs instanceof List) {
+            java.util.HashSet<String> seen =
+                new java.util.HashSet<String>();
             for (Object o : (List<Object>) songs) {
+                if (out.songs.size() >= MAX_SONGS_PER_PAGE) break;
                 if (!(o instanceof Map)) continue;
                 Map<String, Object> s = (Map<String, Object>) o;
                 Song song = new Song();
-                song.id = idString(s.get("id"));
-                if (song.id.isEmpty()) continue;
-                song.title = str(s.get("title"));
-                song.author = str(s.get("author"));
-                song.likes = (int) num(s.get("likes"), 0);
-                if (song.likes < 0) song.likes = 0;
-                song.createdAt = (long) num(s.get("created_at"), 0);
+                song.id = cleanId(idString(s.get("id")));
+                if (song.id.isEmpty() || !seen.add(song.id)) continue;
+                song.title = sanitizeText(str(s.get("title")),
+                    MAX_TITLE_CHARS);
+                song.author = sanitizeText(str(s.get("author")),
+                    MAX_AUTHOR_CHARS);
+                song.likes = clampLikes(num(s.get("likes"), 0));
+                double created = num(s.get("created_at"), 0);
+                song.createdAt = created <= 0 ? 0
+                    : (long) Math.min(created, (double) MAX_CREATED_AT);
                 song.hasProject = Boolean.TRUE.equals(s.get("has_project"));
                 out.songs.add(song);
             }
         }
-        out.total = (int) num(m.get("total"), out.songs.size());
+        double total = num(m.get("total"), out.songs.size());
+        out.total = total <= 0 ? out.songs.size()
+            : (int) Math.min(total, MAX_TOTAL);
         if (out.total < out.songs.size()) out.total = out.songs.size();
         return out;
     }
@@ -260,8 +298,7 @@ public class SynSpace {
         Object v = ((Map<String, Object>) root).get("likes");
         if (!(v instanceof Number))
             throw new IOException("likes missing");
-        int likes = (int) ((Number) v).doubleValue();
-        return Math.max(0, likes);
+        return clampLikes(((Number) v).doubleValue());
     }
 
     /** POST /api/songs の 201 {"id":"..."} を読む（無ければ空文字） */
@@ -270,7 +307,8 @@ public class SynSpace {
         try {
             Object root = new Sde.JsonParser(json).parse();
             if (root instanceof Map)
-                return idString(((Map<String, Object>) root).get("id"));
+                return cleanId(idString(
+                    ((Map<String, Object>) root).get("id")));
         } catch (Exception ignored) {
         }
         return "";
@@ -283,7 +321,8 @@ public class SynSpace {
         try {
             Object root = new Sde.JsonParser(json).parse();
             if (root instanceof Map) {
-                String e = str(((Map<String, Object>) root).get("error"));
+                String e = sanitizeText(
+                    str(((Map<String, Object>) root).get("error")), 300);
                 return e.isEmpty() ? null : e;
             }
         } catch (Exception ignored) {
@@ -299,6 +338,11 @@ public class SynSpace {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < s.length() && sb.length() < maxChars; i++) {
             char c = s.charAt(i);
+            // 双方向制御文字（表示偽装）やBOMは落とす
+            if ((c >= 0x202A && c <= 0x202E)
+                    || (c >= 0x2066 && c <= 0x2069)
+                    || c == 0x200E || c == 0x200F || c == 0xFEFF)
+                continue;
             if (c < 0x20 || c == 0x7F) {
                 if (c == '\n' || c == '\r' || c == '\t') sb.append(' ');
                 continue;
@@ -375,7 +419,8 @@ public class SynSpace {
             new java.util.LinkedHashSet<String>();
         if (s == null) return out;
         for (String line : s.split("\n")) {
-            String id = line.trim();
+            if (out.size() >= 1000) break;
+            String id = cleanId(line.trim());
             if (!id.isEmpty()) out.add(id);
         }
         return out;
@@ -396,6 +441,22 @@ public class SynSpace {
             return String.valueOf(d);
         }
         return "";
+    }
+    /** id から制御文字を取り除き長さを制限する（保存形式を壊さない） */
+    static String cleanId(String id) {
+        if (id == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < id.length()
+                && sb.length() < MAX_ID_CHARS; i++) {
+            char c = id.charAt(i);
+            if (c < 0x20 || c == 0x7F) continue;
+            sb.append(c);
+        }
+        return sb.toString().trim();
+    }
+    static int clampLikes(double v) {
+        if (Double.isNaN(v) || v <= 0) return 0;
+        return (int) Math.min(v, MAX_LIKES);
     }
     static double num(Object o, double def) {
         if (!(o instanceof Number)) return def;
