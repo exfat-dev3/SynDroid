@@ -284,6 +284,7 @@ public class Enunu {
         final List<SjisZip> zips = new ArrayList<SjisZip>();
         final List<File> temps = new ArrayList<File>();
         int nestedZips = 0;
+        long nestedBytes = 0;
 
         void close() {
             for (SjisZip z : zips) z.close();
@@ -341,18 +342,28 @@ public class Enunu {
         return sb.toString();
     }
 
+    // 入れ子ZIPの総量上限（zip bombでメモリ/ディスクを食い潰さない）
+    static final int MAX_NESTED_ZIPS = 16;
+    static final int MAX_ITEMS = 200000;
+
     static Collected collect(File zip) throws IOException {
         Collected c = new Collected();
-        SjisZip z = new SjisZip(zip);
-        c.zips.add(z);
-        collectInto(c, z, "", 0);
-        return c;
+        try {
+            SjisZip z = new SjisZip(zip);
+            c.zips.add(z);
+            collectInto(c, z, "", 0);
+            return c;
+        } catch (IOException | RuntimeException e) {
+            c.close();
+            throw e;
+        }
     }
 
     private static void collectInto(Collected c, SjisZip z,
                                     String prefix, int depth) {
         for (SjisZip.Entry e : z.entries) {
             if (e.isDirectory()) continue;
+            if (c.items.size() >= MAX_ITEMS) return;
             Item it = new Item();
             it.path = prefix + e.name;
             it.zip = z;
@@ -360,9 +371,12 @@ public class Enunu {
             c.items.add(it);
             String base = baseName(e.name).toLowerCase(Locale.ROOT);
             if (depth < 3 && base.endsWith(".zip")
-                    && e.size > 0 && e.size <= MAX_TOTAL_ONNX_BYTES) {
+                    && c.nestedZips < MAX_NESTED_ZIPS
+                    && e.size > 0 && e.size <= MAX_TOTAL_ONNX_BYTES
+                    && c.nestedBytes + e.size <= MAX_TOTAL_ONNX_BYTES) {
                 try {
                     byte[] bytes = z.read(e, (int) MAX_TOTAL_ONNX_BYTES);
+                    c.nestedBytes += bytes.length;
                     File tmp = File.createTempFile("enunu-nested", ".zip");
                     FileOutputStream out = new FileOutputStream(tmp);
                     out.write(bytes);

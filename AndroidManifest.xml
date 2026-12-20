@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="jp.kurowa.syndroid" android:versionCode="37" android:versionName="2.1.0">
+    package="jp.kurowa.syndroid" android:versionCode="38" android:versionName="2.1.1">
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- OTAアップデート確認（GitHub Releases API）とAPKダウンロードのみに使用 -->

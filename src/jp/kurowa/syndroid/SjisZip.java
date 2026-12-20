@@ -111,7 +111,7 @@ public class SjisZip implements Closeable {
         if (disk != 0 || cdDisk != 0)
             throw new IOException("分割ZIPには対応していません"
                 + " / multi-disk ZIP is not supported");
-        if (count < 0 || count > 1000000) throw badZip();
+        if (count < 0 || count > 262144) throw badZip();
 
         Charset sjis = Charset.isSupported("windows-31j")
             ? Charset.forName("windows-31j") : Charset.forName("Shift_JIS");
@@ -192,14 +192,18 @@ public class SjisZip implements Closeable {
         if ((e.flags & 1) != 0)
             throw new IOException("パスワード付きZIPには対応していません: " + e.name
                 + " / encrypted ZIP is not supported");
-        if (e.size > maxBytes)
+        // 宣言サイズの偽装（負数・上限超過）で確保量をすり抜けさせない
+        if (e.size < 0 || e.size > maxBytes || e.compSize < 0)
             throw new IOException("ファイルが大きすぎます: " + e.name
                 + " / file too large");
         byte[] lh = readAt(e.localOffset, 30);
         if (u32(lh, 0) != 0x04034b50L) throw badZip();
         long dataPos = e.localOffset + 30 + u16(lh, 26) + u16(lh, 28);
         if (dataPos + e.compSize > raf.length()) throw badZip();
-        if (e.method == 0) { // stored
+        if (e.method == 0) { // stored: compSize側も上限で縛る
+            if (e.compSize > maxBytes)
+                throw new IOException("ファイルが大きすぎます: " + e.name
+                    + " / file too large");
             return readAt(dataPos, (int) e.compSize);
         }
         if (e.method != 8)

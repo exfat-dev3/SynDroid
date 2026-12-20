@@ -264,11 +264,21 @@ public class UpdateUi {
             public void run() {
                 String error = null;
                 try {
+                    if (!UpdateCheck.isTrustedDownloadUrl(r.apkUrl))
+                        throw new java.io.IOException(L(
+                            "ダウンロード先がGitHubではないため中止しました",
+                            "Download aborted: not a GitHub URL"));
                     HttpURLConnection conn = open(r.apkUrl);
                     connRef[0] = conn;
                     int code = conn.getResponseCode();
                     if (code != 200)
                         throw new java.io.IOException("HTTP " + code);
+                    // リダイレクト先もGitHub配下であることを確認
+                    if (!UpdateCheck.isTrustedDownloadUrl(
+                            conn.getURL().toString()))
+                        throw new java.io.IOException(L(
+                            "リダイレクト先がGitHubではないため中止しました",
+                            "Download aborted: redirect left GitHub"));
                     long total = conn.getContentLength();
                     if (total <= 0) total = r.apkSize;
                     InputStream in = conn.getInputStream();
@@ -276,10 +286,17 @@ public class UpdateUi {
                     byte[] buf = new byte[16384];
                     long done = 0;
                     int n;
+                    // 宣言サイズ（無ければ200MB）を超えたら打ち切る
+                    long cap = r.apkSize > 0 ? r.apkSize
+                        : 200L * 1024 * 1024;
                     while ((n = in.read(buf)) > 0) {
                         if (cancelled[0]) break;
-                        out.write(buf, 0, n);
                         done += n;
+                        if (done > cap)
+                            throw new java.io.IOException(L(
+                                "ダウンロードサイズが想定を超えました",
+                                "Download larger than expected"));
+                        out.write(buf, 0, n);
                         final long d = done, t = total;
                         activity.runOnUiThread(new Runnable() {
                             public void run() {
@@ -352,8 +369,73 @@ public class UpdateUi {
         return activity.getPackageManager().canRequestPackageInstalls();
     }
 
+    /**
+     * ダウンロード済みAPKが自アプリと同一パッケージ・同一署名か確認する。
+     * すり替えられたAPKをインストーラーへ渡さないための事前検証
+     * （最終的にはAndroidの上書きインストール判定でも弾かれる）。
+     */
+    static boolean verifyApk(Activity activity, String fileName) {
+        try {
+            File f = new File(new File(activity.getCacheDir(), "share"),
+                fileName);
+            android.content.pm.PackageManager pm =
+                activity.getPackageManager();
+            int flags = Build.VERSION.SDK_INT >= 28
+                ? android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                : android.content.pm.PackageManager.GET_SIGNATURES;
+            android.content.pm.PackageInfo archive =
+                pm.getPackageArchiveInfo(f.getAbsolutePath(), flags);
+            if (archive == null
+                    || !activity.getPackageName().equals(archive.packageName))
+                return false;
+            // 古い版への差し戻し（ダウングレード）も受け付けない
+            long archiveCode = Build.VERSION.SDK_INT >= 28
+                ? archive.getLongVersionCode() : archive.versionCode;
+            if (archiveCode <= ReleaseNotes.VERSION_CODE) return false;
+            android.content.pm.PackageInfo self =
+                pm.getPackageInfo(activity.getPackageName(), flags);
+            java.util.Set<String> a = signerDigests(archive);
+            java.util.Set<String> b = signerDigests(self);
+            return !a.isEmpty() && a.equals(b);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    static java.util.Set<String> signerDigests(
+            android.content.pm.PackageInfo info) throws Exception {
+        java.util.Set<String> out = new java.util.HashSet<String>();
+        android.content.pm.Signature[] sigs;
+        if (Build.VERSION.SDK_INT >= 28
+                && info.signingInfo != null) {
+            sigs = info.signingInfo.getApkContentsSigners();
+        } else {
+            sigs = info.signatures;
+        }
+        if (sigs == null) return out;
+        java.security.MessageDigest md =
+            java.security.MessageDigest.getInstance("SHA-256");
+        for (android.content.pm.Signature sig : sigs) {
+            byte[] d = md.digest(sig.toByteArray());
+            StringBuilder sb = new StringBuilder();
+            for (byte v : d) sb.append(String.format("%02x", v & 0xFF));
+            out.add(sb.toString());
+        }
+        return out;
+    }
+
     /** ダウンロード済みAPKのインストーラーを開く */
     static void install(Activity activity, String fileName) {
+        if (!verifyApk(activity, fileName)) {
+            new File(new File(activity.getCacheDir(), "share"),
+                fileName).delete();
+            prefs(activity).edit().remove(PREF_PENDING).apply();
+            AppToast.showError(activity, L(
+                "ダウンロードしたAPKの署名を確認できなかったため"
+                    + "インストールを中止しました",
+                "Install aborted: APK signature could not be verified"));
+            return;
+        }
         if (!canInstall(activity)) {
             // 「不明なアプリのインストール許可」へ誘導し、戻ったら再開する
             prefs(activity).edit().putString(PREF_PENDING, fileName).apply();

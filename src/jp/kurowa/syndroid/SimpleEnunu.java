@@ -226,24 +226,31 @@ public class SimpleEnunu {
 
     private static void collectTensors(Object o, String path,
                                        Map<String, Tensor> out) {
+        collectTensors(o, path, out, 0);
+    }
+
+    private static void collectTensors(Object o, String path,
+                                       Map<String, Tensor> out, int depth) {
+        if (depth > 64) return; // 深い入れ子でスタックを溢れさせない
         if (o instanceof Tensor) {
             out.put(path, (Tensor) o);
         } else if (o instanceof Map) {
             for (Map.Entry<?, ?> e : ((Map<?, ?>) o).entrySet()) {
                 String k = String.valueOf(e.getKey());
                 collectTensors(e.getValue(),
-                    path.isEmpty() ? k : path + "." + k, out);
+                    path.isEmpty() ? k : path + "." + k, out, depth + 1);
             }
         } else if (o instanceof List) {
             List<?> l = (List<?>) o;
             for (int i = 0; i < l.size(); i++)
-                collectTensors(l.get(i), path + "." + i, out);
+                collectTensors(l.get(i), path + "." + i, out, depth + 1);
         }
     }
 
     /** zip（stored/deflate）を名前→バイト列に展開する。 */
     static Map<String, byte[]> unzip(byte[] b) throws IOException {
         Map<String, byte[]> out = new LinkedHashMap<String, byte[]>();
+        long totalSize = 0;
         // End of central directory を探す
         int eocd = -1;
         for (int i = b.length - 22; i >= 0 && i >= b.length - 22 - 65536; i--) {
@@ -252,6 +259,8 @@ public class SimpleEnunu {
         }
         if (eocd < 0) throw new IOException("SimpleEnunu: zip形式ではありません");
         int count = u16(b, eocd + 10);
+        if (count > 100000)
+            throw new IOException("SimpleEnunu: zipエントリが多すぎます");
         long cdOff = u32(b, eocd + 16);
         int p = (int) cdOff;
         for (int i = 0; i < count; i++) {
@@ -265,6 +274,8 @@ public class SimpleEnunu {
             int extraLen = u16(b, p + 30);
             int commentLen = u16(b, p + 32);
             long localOff = u32(b, p + 42);
+            if (p + 46 + nameLen + extraLen + commentLen > b.length)
+                throw new IOException("SimpleEnunu: zip中央ディレクトリが壊れています");
             String name = new String(b, p + 46, nameLen,
                 Charset.forName("UTF-8"));
             // ZIP64 extra
@@ -287,8 +298,14 @@ public class SimpleEnunu {
                     || b[lp + 2] != 0x03 || b[lp + 3] != 0x04) continue;
             int lName = u16(b, lp + 26), lExtra = u16(b, lp + 28);
             int dataOff = lp + 30 + lName + lExtra;
-            if (size > 512L * 1024 * 1024)
+            if (size < 0 || size > 512L * 1024 * 1024
+                    || compSize < 0 || dataOff < 0
+                    || dataOff + compSize > b.length)
                 throw new IOException("SimpleEnunu: エントリが大きすぎます " + name);
+            totalSize += size;
+            if (totalSize > 512L * 1024 * 1024)
+                throw new IOException(
+                    "SimpleEnunu: zip展開後の合計が大きすぎます（上限512MB）");
             byte[] raw = new byte[(int) size];
             if (method == 0) {
                 System.arraycopy(b, dataOff, raw, 0, (int) size);
@@ -354,6 +371,15 @@ public class SimpleEnunu {
         }
 
         Object parse() throws IOException {
+            try {
+                return parseInner();
+            } catch (IndexOutOfBoundsException | NumberFormatException e) {
+                // 壊れたpickleは例外で止める（クラッシュさせない）
+                throw new IOException("SimpleEnunu: pickleが壊れています");
+            }
+        }
+
+        Object parseInner() throws IOException {
             while (pos < b.length) {
                 int op = b[pos++] & 0xff;
                 switch (op) {
@@ -398,7 +424,10 @@ public class SimpleEnunu {
                     case 'U': { int n = b[pos++] & 0xff; push(readLatin1(n)); break; }
                     case 'C': { int n = b[pos++] & 0xff; push(readBytes(n)); break; }
                     case 'B': { int n = i32(); push(readBytes(n)); break; }
-                    case 0x8e: { long n = u64(b, pos); pos += 8;
+                    case 0x8e: { need(8); long n = u64(b, pos); pos += 8;
+                                 if (n < 0 || n > b.length)
+                                     throw new IOException(
+                                         "SimpleEnunu: 不正なbytes長");
                                  push(readBytes((int) n)); break; }
                     case ']': push(new ArrayList<Object>()); break;
                     case ')': push(new ArrayList<Object>()); break; // EMPTY_TUPLE→list
@@ -419,13 +448,23 @@ public class SimpleEnunu {
                     case 'a': {                           // APPEND
                         Object v = pop();
                         Object list = peek();
-                        if (list instanceof List) ((List) list).add(v);
+                        if (list instanceof List) {
+                            if (((List) list).size() >= 1000000)
+                                throw new IOException(
+                                    "SimpleEnunu: pickleが複雑すぎます");
+                            ((List) list).add(v);
+                        }
                         break;
                     }
                     case 'e': {                           // APPENDS
                         List<Object> items = popMark();
                         Object list = peek();
-                        if (list instanceof List) ((List) list).addAll(items);
+                        if (list instanceof List) {
+                            if (((List) list).size() + items.size() > 1000000)
+                                throw new IOException(
+                                    "SimpleEnunu: pickleが複雑すぎます");
+                            ((List) list).addAll(items);
+                        }
                         break;
                     }
                     case 's': {                           // SETITEM
@@ -446,16 +485,21 @@ public class SimpleEnunu {
                     case 0x90: {                          // ADDITEMS
                         List<Object> items = popMark();
                         Object list = peek();
-                        if (list instanceof List) ((List) list).addAll(items);
+                        if (list instanceof List) {
+                            if (((List) list).size() + items.size() > 1000000)
+                                throw new IOException(
+                                    "SimpleEnunu: pickleが複雑すぎます");
+                            ((List) list).addAll(items);
+                        }
                         break;
                     }
                     case '0': pop(); break;               // POP
                     case '1': popMark(); break;           // POP_MARK
                     case '2': push(peek()); break;        // DUP
-                    case 'p': memo.put(Integer.valueOf(readLine().trim()), peek()); break;
-                    case 'q': memo.put(b[pos++] & 0xff, peek()); break;
-                    case 'r': memo.put(i32(), peek()); break;
-                    case 0x94: memo.put(memo.size(), peek()); break; // MEMOIZE
+                    case 'p': memoPut(Integer.valueOf(readLine().trim()), peek()); break;
+                    case 'q': memoPut(b[pos++] & 0xff, peek()); break;
+                    case 'r': memoPut(i32(), peek()); break;
+                    case 0x94: memoPut(memo.size(), peek()); break; // MEMOIZE
                     case 'g': push(memo.get(Integer.valueOf(readLine().trim()))); break;
                     case 'h': push(memo.get(b[pos++] & 0xff)); break;
                     case 'j': push(memo.get(i32())); break;
@@ -507,7 +551,16 @@ public class SimpleEnunu {
             return stack.isEmpty() ? null : stack.get(stack.size() - 1);
         }
 
-        void push(Object o) { stack.add(o); }
+        void memoPut(int key, Object o) throws IOException {
+            if (memo.size() >= 1000000 && !memo.containsKey(key))
+                throw new IOException("SimpleEnunu: pickleが複雑すぎます");
+            memo.put(key, o);
+        }
+        void push(Object o) throws IOException {
+            if (stack.size() >= 1000000)
+                throw new IOException("SimpleEnunu: pickleが複雑すぎます");
+            stack.add(o);
+        }
         Object pop() { return stack.remove(stack.size() - 1); }
         Object peek() { return stack.get(stack.size() - 1); }
         List<Object> popMark() {
@@ -519,12 +572,20 @@ public class SimpleEnunu {
             }
             return items;
         }
-        int i32() {
+        void need(int n) throws IOException {
+            if (n < 0 || pos < 0 || pos + n > b.length)
+                throw new IOException("SimpleEnunu: pickleが途中で終わっています");
+        }
+        int i32() throws IOException {
+            need(4);
             int v = (b[pos] & 0xff) | ((b[pos + 1] & 0xff) << 8)
                 | ((b[pos + 2] & 0xff) << 16) | ((b[pos + 3] & 0xff) << 24);
             pos += 4; return v;
         }
-        long readLongBytes(int n) {
+        long readLongBytes(int n) throws IOException {
+            if (n < 0 || n > 16)
+                throw new IOException("SimpleEnunu: 不正なLONG長 " + n);
+            need(n);
             long v = 0;
             for (int i = n - 1; i >= 0; i--) v = (v << 8) | (b[pos + i] & 0xffL);
             pos += n;
@@ -541,15 +602,18 @@ public class SimpleEnunu {
             pos++; // \n
             return s;
         }
-        String readUtf8(int n) {
+        String readUtf8(int n) throws IOException {
+            need(n);
             String s = new String(b, pos, n, Charset.forName("UTF-8"));
             pos += n; return s;
         }
-        String readLatin1(int n) {
+        String readLatin1(int n) throws IOException {
+            need(n);
             String s = new String(b, pos, n, Charset.forName("ISO-8859-1"));
             pos += n; return s;
         }
-        byte[] readBytes(int n) {
+        byte[] readBytes(int n) throws IOException {
+            need(n);
             byte[] out = Arrays.copyOfRange(b, pos, pos + n);
             pos += n; return out;
         }
@@ -657,9 +721,17 @@ public class SimpleEnunu {
             if (raw == null)
                 throw new IOException("SimpleEnunu: storage data/" + st.id
                     + " が.pth内にありません");
-            int numel = 1;
-            for (int s : shape) numel *= Math.max(0, s);
-            if (shape.length == 0) numel = 1;
+            long numelL = 1;
+            for (int s : shape) {
+                if (s < 0)
+                    throw new IOException("SimpleEnunu: 不正なテンソル形状");
+                numelL *= s;
+                if (numelL > 268435456L)
+                    throw new IOException(
+                        "SimpleEnunu: テンソルが大きすぎます");
+            }
+            if (shape.length == 0) numelL = 1;
+            int numel = (int) numelL;
             // 大きいテンソルはfloat配列を作らずhalfへ直接エンコード
             boolean toHalf = numel > Tensor.HALF_THRESHOLD;
             float[] data = toHalf ? null : new float[numel];

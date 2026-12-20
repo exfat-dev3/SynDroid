@@ -1476,37 +1476,38 @@ public class TestMain {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
             // v1.3.7 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 23 && notes.get(0).version.equals("2.1.0")
-                && notes.get(1).version.equals("2.0.2")
-                && notes.get(2).version.equals("2.0.1")
-                && notes.get(3).version.equals("2.0.0")
-                && notes.get(4).version.equals("1.4.0-beta.7")
-                && notes.get(5).version.equals("1.4.0-beta.6")
-                && notes.get(6).version.equals("1.4.0-beta.5")
-                && notes.get(7).version.equals("1.4.0-beta.4")
-                && notes.get(8).version.equals("1.4.0-beta.3")
-                && notes.get(9).version.equals("1.4.0-beta.2")
-                && notes.get(10).version.equals("1.4.0-beta.1")
-                && notes.get(11).version.equals("1.3.7")
-                && notes.get(12).version.equals("1.3.6")
-                && notes.get(13).version.equals("1.3.5")
-                && notes.get(14).version.equals("1.3.4")
-                && notes.get(15).version.equals("1.3.3")
-                && notes.get(16).version.equals("1.3.2")
-                && notes.get(17).version.equals("1.3.1")
-                && notes.get(18).version.equals("1.3")
-                && notes.get(19).version.equals("1.2.1")
-                && notes.get(20).version.equals("1.2")
-                && notes.get(21).version.equals("1.1-pre")
-                && notes.get(22).version.equals("1.0")
+                notes.size() == 24 && notes.get(0).version.equals("2.1.1")
+                && notes.get(1).version.equals("2.1.0")
+                && notes.get(2).version.equals("2.0.2")
+                && notes.get(3).version.equals("2.0.1")
+                && notes.get(4).version.equals("2.0.0")
+                && notes.get(5).version.equals("1.4.0-beta.7")
+                && notes.get(6).version.equals("1.4.0-beta.6")
+                && notes.get(7).version.equals("1.4.0-beta.5")
+                && notes.get(8).version.equals("1.4.0-beta.4")
+                && notes.get(9).version.equals("1.4.0-beta.3")
+                && notes.get(10).version.equals("1.4.0-beta.2")
+                && notes.get(11).version.equals("1.4.0-beta.1")
+                && notes.get(12).version.equals("1.3.7")
+                && notes.get(13).version.equals("1.3.6")
+                && notes.get(14).version.equals("1.3.5")
+                && notes.get(15).version.equals("1.3.4")
+                && notes.get(16).version.equals("1.3.3")
+                && notes.get(17).version.equals("1.3.2")
+                && notes.get(18).version.equals("1.3.1")
+                && notes.get(19).version.equals("1.3")
+                && notes.get(20).version.equals("1.2.1")
+                && notes.get(21).version.equals("1.2")
+                && notes.get(22).version.equals("1.1-pre")
+                && notes.get(23).version.equals("1.0")
                 && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
                 && !notes.get(3).ja.isEmpty() && !notes.get(3).en.isEmpty(),
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("2.1.0")
-                && ReleaseNotes.VERSION_CODE == 37
-                && ReleaseNotes.text(false).contains("v2.1.0")
+                && ReleaseNotes.VERSION_NAME.equals("2.1.1")
+                && ReleaseNotes.VERSION_CODE == 38
+                && ReleaseNotes.text(false).contains("v2.1.1")
                 && ReleaseNotes.text(false).contains("v2.0.0")
                 && ReleaseNotes.text(false).contains("v1.4.0-beta.7")
                 && ReleaseNotes.text(false).contains("v1.3.5")
@@ -2497,11 +2498,11 @@ public class TestMain {
                 + "\"html_url\":\"https://github.com/exfat-dev3/SynDroid/releases/tag/v2.1.0\","
                 + "\"assets\":["
                 + "{\"name\":\"other.apk\",\"size\":111,"
-                + "\"browser_download_url\":\"https://example.com/other.apk\"},"
+                + "\"browser_download_url\":\"https://github.com/exfat-dev3/SynDroid/releases/download/v2.1.0/other.apk\"},"
                 + "{\"name\":\"syndroid.apk\",\"size\":722444,"
-                + "\"browser_download_url\":\"https://example.com/syndroid.apk\"},"
+                + "\"browser_download_url\":\"https://github.com/exfat-dev3/SynDroid/releases/download/v2.1.0/syndroid.apk\"},"
                 + "{\"name\":\"lisyn.sde\",\"size\":222,"
-                + "\"browser_download_url\":\"https://example.com/lisyn.sde\"}]}";
+                + "\"browser_download_url\":\"https://github.com/exfat-dev3/SynDroid/releases/download/v2.1.0/lisyn.sde\"}]}";
             UpdateCheck.Release rel = UpdateCheck.parseRelease(json);
             check("update-parse-release",
                 "2.1.0".equals(rel.version()) && rel.hasApk()
@@ -2534,6 +2535,142 @@ public class TestMain {
         check("update-version-consistency",
             ReleaseNotes.all().get(0).version.equals(ReleaseNotes.VERSION_NAME),
             ReleaseNotes.VERSION_NAME);
+
+
+        // ---- v2.1.1 セキュリティ回帰テスト ----
+        check("update-trusted-url",
+            UpdateCheck.isTrustedDownloadUrl(
+                "https://github.com/exfat-dev3/SynDroid/releases/download/v2.1.1/syndroid.apk")
+            && UpdateCheck.isTrustedDownloadUrl(
+                "https://release-assets.githubusercontent.com/x?sig=1")
+            && !UpdateCheck.isTrustedDownloadUrl(
+                "http://github.com/x/syndroid.apk")
+            && !UpdateCheck.isTrustedDownloadUrl(
+                "https://evil.example/syndroid.apk")
+            && !UpdateCheck.isTrustedDownloadUrl(
+                "https://github.com.evil.example/syndroid.apk")
+            && !UpdateCheck.isTrustedDownloadUrl(
+                "https://github.com@evil.example/syndroid.apk")
+            && UpdateCheck.isTrustedPageUrl("https://github.com/a/b")
+            && !UpdateCheck.isTrustedPageUrl("javascript:alert(1)"), "");
+        try {
+            String evilJson = "{\"tag_name\":\"v9.9.9\","
+                + "\"html_url\":\"https://evil.example/x\",\"assets\":[{"
+                + "\"name\":\"syndroid.apk\",\"size\":10,"
+                + "\"browser_download_url\":\"https://evil.example/syndroid.apk\"}]}";
+            UpdateCheck.Release evil = UpdateCheck.parseRelease(evilJson);
+            check("update-untrusted-apk-dropped",
+                !evil.hasApk() && evil.htmlUrl.isEmpty(), evil.apkUrl);
+        } catch (Exception e) {
+            check("update-untrusted-apk-dropped", false, String.valueOf(e));
+        }
+        try {
+            // storedエントリの宣言サイズ(size)を小さく偽装しても
+            // compSize側の上限で弾く
+            java.io.ByteArrayOutputStream zb2 =
+                new java.io.ByteArrayOutputStream();
+            java.util.zip.ZipOutputStream zos2 =
+                new java.util.zip.ZipOutputStream(zb2);
+            java.util.zip.ZipEntry ze =
+                new java.util.zip.ZipEntry("big.bin");
+            byte[] payload = new byte[100000];
+            ze.setMethod(java.util.zip.ZipEntry.STORED);
+            ze.setSize(payload.length);
+            java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+            crc.update(payload);
+            ze.setCrc(crc.getValue());
+            zos2.putNextEntry(ze);
+            zos2.write(payload);
+            zos2.closeEntry(); zos2.close();
+            byte[] zipBytes = zb2.toByteArray();
+            // 中央ディレクトリのsize欄(+24)を10に書き換える
+            for (int i = 0; i + 4 < zipBytes.length; i++) {
+                if (zipBytes[i] == 0x50 && zipBytes[i+1] == 0x4b
+                        && zipBytes[i+2] == 0x01 && zipBytes[i+3] == 0x02) {
+                    zipBytes[i+24] = 10; zipBytes[i+25] = 0;
+                    zipBytes[i+26] = 0; zipBytes[i+27] = 0;
+                }
+            }
+            File lieZip = File.createTempFile("lie", ".zip");
+            lieZip.deleteOnExit();
+            Files.write(lieZip.toPath(), zipBytes);
+            SjisZip sz = new SjisZip(lieZip);
+            boolean lieRejected = false;
+            try { sz.read(sz.entries.get(0), 1024); }
+            catch (Exception ex) { lieRejected = true; }
+            sz.close();
+            check("sjiszip-stored-size-lie", lieRejected, "");
+        } catch (Exception e) {
+            check("sjiszip-stored-size-lie", false, String.valueOf(e));
+        }
+        try {
+            // project.json のzip bomb（展開32MB超）は例外で止める
+            java.io.ByteArrayOutputStream zb3 =
+                new java.io.ByteArrayOutputStream();
+            java.util.zip.ZipOutputStream zos3 =
+                new java.util.zip.ZipOutputStream(zb3);
+            zos3.putNextEntry(new java.util.zip.ZipEntry("project.json"));
+            byte[] chunk = new byte[1048576];
+            java.util.Arrays.fill(chunk, (byte) ' ');
+            for (int i = 0; i < 40; i++) zos3.write(chunk);
+            zos3.closeEntry(); zos3.close();
+            boolean bombRejected = false;
+            try { Sdp.parse(zb3.toByteArray()); }
+            catch (Exception ex) { bombRejected = true; }
+            check("sdp-zip-bomb", bombRejected, "");
+        } catch (Exception e) {
+            check("sdp-zip-bomb", false, String.valueOf(e));
+        }
+        try {
+            // Infinity級の数値・深い入れ子JSONで落ちない
+            java.io.ByteArrayOutputStream zb4 =
+                new java.io.ByteArrayOutputStream();
+            java.util.zip.ZipOutputStream zos4 =
+                new java.util.zip.ZipOutputStream(zb4);
+            zos4.putNextEntry(new java.util.zip.ZipEntry("project.json"));
+            zos4.write(("{\"formatVersion\":1,\"bpm\":1e999,\"notes\":[{"
+                + "\"beat\":1e999,\"len\":1e999,\"midi\":60,"
+                + "\"lyric\":\"あ\"}]}").getBytes("UTF-8"));
+            zos4.closeEntry(); zos4.close();
+            Sdp.ProjectData inf = Sdp.parse(zb4.toByteArray());
+            check("sdp-infinity-clamped",
+                inf.bpm >= 20 && inf.bpm <= 400
+                && inf.notes.get(0).beat <= 1000000
+                && inf.notes.get(0).len <= 100000,
+                inf.bpm + " " + inf.notes.get(0).beat);
+            StringBuilder deep = new StringBuilder();
+            for (int i = 0; i < 5000; i++) deep.append('[');
+            java.io.ByteArrayOutputStream zb5 =
+                new java.io.ByteArrayOutputStream();
+            java.util.zip.ZipOutputStream zos5 =
+                new java.util.zip.ZipOutputStream(zb5);
+            zos5.putNextEntry(new java.util.zip.ZipEntry("engine.json"));
+            zos5.write(deep.toString().getBytes("UTF-8"));
+            zos5.closeEntry(); zos5.close();
+            boolean deepRejected = false;
+            try { Sde.parse(zb5.toByteArray()); }
+            catch (Exception ex) { deepRejected = true; }
+            check("json-deep-nesting", deepRejected, "");
+        } catch (Exception e) {
+            check("sdp-infinity-clamped", false, String.valueOf(e));
+        }
+        try {
+            // 負長のLONG4 pickleで無限ループ・クラッシュしない
+            java.io.ByteArrayOutputStream zb6 =
+                new java.io.ByteArrayOutputStream();
+            java.util.zip.ZipOutputStream zos6 =
+                new java.util.zip.ZipOutputStream(zb6);
+            zos6.putNextEntry(new java.util.zip.ZipEntry("model/data.pkl"));
+            zos6.write(new byte[]{(byte) 0x8b, (byte) 0xff, (byte) 0xff,
+                (byte) 0xff, (byte) 0xff, '.'});
+            zos6.closeEntry(); zos6.close();
+            boolean pklBadRejected = false;
+            try { SimpleEnunu.loadPth(zb6.toByteArray()); }
+            catch (Exception ex) { pklBadRejected = true; }
+            check("pickle-negative-long", pklBadRejected, "");
+        } catch (Exception e) {
+            check("pickle-negative-long", false, String.valueOf(e));
+        }
 
         System.out.println("ALL TESTS PASSED");
     }

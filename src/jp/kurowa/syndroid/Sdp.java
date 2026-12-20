@@ -129,19 +129,8 @@ public class Sdp {
     }
 
     public static ProjectData parse(byte[] zipBytes) throws IOException {
-        ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes));
-        ZipEntry e; String json = null;
-        byte[] buf = new byte[16384];
-        while ((e = zis.getNextEntry()) != null) {
-            String base = e.getName().replace('\\', '/');
-            base = base.substring(base.lastIndexOf('/') + 1);
-            if (base.equals("project.json")) {
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                int n; while ((n = zis.read(buf)) > 0) bos.write(buf, 0, n);
-                json = new String(bos.toByteArray(), Charset.forName("UTF-8"));
-            }
-        }
-        zis.close();
+        String json = Sde.readZipJson(zipBytes, "project.json",
+            32 * 1024 * 1024);
         if (json == null) throw new IOException("project.json がありません");
         Object root = new Sde.JsonParser(json).parse();
         if (!(root instanceof Map)) throw new IOException("project.json の形式が不正です");
@@ -152,7 +141,7 @@ public class Sdp {
             throw new IOException("未対応の formatVersion: " + p.formatVersion);
         p.name = Sde.str(m.get("name"));
         if (p.name.isEmpty()) p.name = "Untitled";
-        p.bpm = Sde.num(m.get("bpm"), 120);
+        p.bpm = Math.max(20, Math.min(400, Sde.num(m.get("bpm"), 120)));
         p.beatsPerBar = (int) Sde.num(m.get("beatsPerBar"), 4);
         if (p.beatsPerBar < 1 || p.beatsPerBar > 16) p.beatsPerBar = 4;
         p.singerId = Sde.str(m.get("singerId"));
@@ -163,23 +152,30 @@ public class Sdp {
         p.engineId = Sde.str(m.get("engineId"));
         p.engineSpecified = m.containsKey("engineId");
         if (p.engineId.isEmpty()) p.engineId = Sde.BUILTIN_ID;
-        p.portamentoMs = Sde.num(m.get("portamentoMs"), 50);
+        p.portamentoMs = Math.max(0,
+            Math.min(1000, Sde.num(m.get("portamentoMs"), 50)));
         p.aliasMode = Voicebank.ResolveMode.fromId(Sde.str(m.get("aliasMode"))).id;
         p.author = Sde.str(m.get("author"));
         p.comment = Sde.str(m.get("comment"));
         p.genre = Sde.str(m.get("genre"));
         Object notesObj = m.get("notes");
         if (notesObj instanceof List) {
+            if (((List<?>) notesObj).size() > 100000)
+                throw new IOException("ノートが多すぎます");
             for (Object o : (List<?>) notesObj) {
                 if (!(o instanceof Map)) continue;
                 Map<?, ?> nm = (Map<?, ?>) o;
                 NoteData n = new NoteData();
-                n.beat = Math.max(0, Sde.num(nm.get("beat"), 0));
-                n.len = Math.max(0.25, Sde.num(nm.get("len"), 1));
+                n.beat = Math.max(0,
+                    Math.min(1000000, Sde.num(nm.get("beat"), 0)));
+                n.len = Math.max(0.25,
+                    Math.min(100000, Sde.num(nm.get("len"), 1)));
                 n.midi = (int) Math.max(24, Math.min(108, Sde.num(nm.get("midi"), 60)));
                 n.lyric = Sde.str(nm.get("lyric"));
+                if (n.lyric.length() > 200) n.lyric = n.lyric.substring(0, 200);
                 if (n.lyric.isEmpty()) n.lyric = "あ";
                 n.flags = Sde.str(nm.get("flags"));
+                if (n.flags.length() > 200) n.flags = n.flags.substring(0, 200);
                 n.intensity = Sde.num(nm.get("intensity"), Double.NaN);
                 n.modulation = Sde.num(nm.get("modulation"), Double.NaN);
                 n.velocity = Sde.num(nm.get("velocity"), Double.NaN);
@@ -197,11 +193,15 @@ public class Sdp {
                 }
                 Object bendObj = nm.get("bend");
                 if (bendObj instanceof List) {
+                    int bendCount = 0;
                     for (Object bo : (List<?>) bendObj) {
+                        if (++bendCount > 10000) break;
                         if (bo instanceof List) {
                             List<?> pair = (List<?>) bo;
                             if (pair.size() >= 2) n.bend.add(new PitchCurve.BendPoint(
-                                Sde.num(pair.get(0), 0), Sde.num(pair.get(1), 0)));
+                                Math.max(0, Math.min(1, Sde.num(pair.get(0), 0))),
+                                Math.max(-2400, Math.min(2400,
+                                    Sde.num(pair.get(1), 0)))));
                         }
                     }
                 }
@@ -210,11 +210,16 @@ public class Sdp {
                     Map<?, ?> vm = (Map<?, ?>) vibObj;
                     PitchCurve.Vibrato v = n.vibrato;
                     v.on = Boolean.TRUE.equals(vm.get("on"));
-                    v.depthCents = Sde.num(vm.get("depthCents"), v.depthCents);
-                    v.periodMs = Sde.num(vm.get("periodMs"), v.periodMs);
-                    v.startPct = Sde.num(vm.get("startPct"), v.startPct);
-                    v.fadeInPct = Sde.num(vm.get("fadeInPct"), v.fadeInPct);
-                    v.fadeOutPct = Sde.num(vm.get("fadeOutPct"), v.fadeOutPct);
+                    v.depthCents = Math.max(0, Math.min(1200,
+                        Sde.num(vm.get("depthCents"), v.depthCents)));
+                    v.periodMs = Math.max(10, Math.min(2000,
+                        Sde.num(vm.get("periodMs"), v.periodMs)));
+                    v.startPct = Math.max(0, Math.min(100,
+                        Sde.num(vm.get("startPct"), v.startPct)));
+                    v.fadeInPct = Math.max(0, Math.min(100,
+                        Sde.num(vm.get("fadeInPct"), v.fadeInPct)));
+                    v.fadeOutPct = Math.max(0, Math.min(100,
+                        Sde.num(vm.get("fadeOutPct"), v.fadeOutPct)));
                 }
                 p.notes.add(n);
             }

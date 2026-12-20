@@ -19,14 +19,26 @@ public class ShareProvider extends ContentProvider {
         String name = uri.getLastPathSegment();
         if (name == null) return null;
         name = new File(name).getName(); // パストラバーサル防止
+        if (name.isEmpty() || name.equals(".") || name.equals(".."))
+            return null;
         File dir = new File(getContext().getCacheDir(), "share");
-        return new File(dir, name);
+        File f = new File(dir, name);
+        try {
+            // シンボリックリンク等でも share/ の外へ出さない
+            String dirPath = dir.getCanonicalPath();
+            if (!dirPath.equals(f.getCanonicalFile().getParent()))
+                return null;
+        } catch (java.io.IOException e) {
+            return null;
+        }
+        return f;
     }
 
     public ParcelFileDescriptor openFile(Uri uri, String mode)
             throws FileNotFoundException {
         File f = resolve(uri);
-        if (f == null || !f.exists()) throw new FileNotFoundException(uri.toString());
+        if (f == null || !f.isFile())
+            throw new FileNotFoundException(uri.toString());
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
     }
     public String getType(Uri uri) {

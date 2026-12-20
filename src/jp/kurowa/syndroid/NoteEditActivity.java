@@ -636,7 +636,19 @@ public class NoteEditActivity extends Activity {
         } }).start();
     }
     // ---------- .sdp プロジェクト ----------
-    Sdp.ProjectData toProjectData() {
+    /** 合成時間の上限（異常な拍位置・長さで巨大確保しない） */
+    void checkRenderDuration(double totalBeat, double bpm)
+            throws IOException {
+        double sec = totalBeat * 60.0 / Math.max(1, bpm);
+        if (Double.isNaN(sec) || sec > 3600)
+            throw new IOException(L(
+                "曲が長すぎます（上限1時間）",
+                "Song too long (limit 1 hour)"));
+    }
+
+    Sdp.ProjectData toProjectData() { return toProjectData(notes); }
+
+    Sdp.ProjectData toProjectData(List<Note> srcNotes) {
         Sdp.ProjectData p = new Sdp.ProjectData();
         p.name = projectName;
         p.bpm = bpm();
@@ -649,7 +661,7 @@ public class NoteEditActivity extends Activity {
         p.portamentoMs = portamentoMs;
         p.aliasMode = aliasMode.id;
         p.author = metaAuthor; p.comment = metaComment; p.genre = metaGenre;
-        for (Note n : notes) {
+        for (Note n : srcNotes) {
             Sdp.NoteData nd = new Sdp.NoteData();
             nd.beat = n.beat; nd.len = n.len; nd.midi = n.midi;
             nd.lyric = n.lyric; nd.flags = n.flags;
@@ -5837,12 +5849,25 @@ public class NoteEditActivity extends Activity {
         startActivityForResult(i, req);
     }
     byte[] readAll(Uri uri) throws IOException {
+        return readAll(uri, 64L * 1024 * 1024);
+    }
+    /** 上限付き読み込み（巨大ファイル・無限ストリームでOOMさせない） */
+    byte[] readAll(Uri uri, long maxBytes) throws IOException {
         InputStream in = getContentResolver().openInputStream(uri);
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        byte[] buf = new byte[65536]; int n;
-        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-        in.close();
-        return bos.toByteArray();
+        if (in == null) throw new IOException("ファイルを開けません");
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[65536]; int n;
+            while ((n = in.read(buf)) > 0) {
+                if (bos.size() + n > maxBytes)
+                    throw new IOException("ファイルが大きすぎます（上限"
+                        + (maxBytes / 1048576) + "MB）");
+                bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
+        } finally {
+            in.close();
+        }
     }
     void writeAll(Uri uri, byte[] data) throws IOException {
         OutputStream out = getContentResolver().openOutputStream(uri);
@@ -6016,7 +6041,7 @@ public class NoteEditActivity extends Activity {
             setStatus(L("伴奏を読み込んでいます…", "Loading accompaniment…"));
             new Thread(new Runnable() { public void run() {
                 try {
-                    byte[] bytes = readAll(uri);
+                    byte[] bytes = readAll(uri, 256L * 1024 * 1024);
                     double[][] decoded = decodeAudioBytes(bytes, name);
                     accompL = decoded[0]; accompR = decoded[1];
                     accompName = name;
@@ -6240,8 +6265,12 @@ public class NoteEditActivity extends Activity {
 
     // ---------- 合成 ----------
     double bpm() {
-        try { double v = Double.parseDouble(bpmField.getText().toString()); return v > 0 ? v : 120; }
-        catch (Exception e) { return 120; }
+        try {
+            double v = Double.parseDouble(bpmField.getText().toString());
+            if (Double.isNaN(v) || Double.isInfinite(v) || v <= 0)
+                return 120;
+            return Math.max(20, Math.min(400, v));
+        } catch (Exception e) { return 120; }
     }
     double[] renderSong() throws IOException { return renderSong(null); }
     double[] renderSong(RenderProgress progress) throws IOException {
@@ -6250,13 +6279,17 @@ public class NoteEditActivity extends Activity {
     /** bpmOverride は再生速度適用後の実効BPM（WAV書き出しは通常BPM） */
     double[] renderSong(RenderProgress progress, double bpmOverride)
             throws IOException {
-        double[] mono = renderSongInternal(progress, bpmOverride);
-        if (harmonyOn && !notes.isEmpty()) {
-            // ハーモニー: ノート列を差し替えて同じ経路でレンダリングし混ぜる
-            List<Note> saved = new ArrayList<Note>(notes);
-            try {
+        // レンダリング開始時点のスナップショットで合成する。
+        // UIスレッドの編集と競合せず、編集中の変更を消さない。
+        List<Note> snapshot = new ArrayList<Note>();
+        for (Note n : notes) snapshot.add(n.copy());
+        double[] mono = renderSongInternal(progress, bpmOverride, snapshot,
+            currentEngine);
+        if (harmonyOn && !snapshot.isEmpty()) {
+            // ハーモニー: 音高だけ変えたコピーを同じ経路でレンダリングし混ぜる
+            {
                 List<Sdp.NoteData> src = new ArrayList<Sdp.NoteData>();
-                for (Note n : saved) {
+                for (Note n : snapshot) {
                     Sdp.NoteData nd = new Sdp.NoteData();
                     nd.beat = n.beat; nd.len = n.len; nd.midi = n.midi;
                     nd.lyric = n.lyric; nd.flags = n.flags;
@@ -6264,13 +6297,14 @@ public class NoteEditActivity extends Activity {
                 }
                 List<Sdp.NoteData> harm = Beta2.harmony(src,
                     harmonyInterval, true);
-                notes.clear();
+                List<Note> harmNotes = new ArrayList<Note>();
                 for (int i = 0; i < harm.size(); i++) {
-                    Note hn = saved.get(i).copy();
+                    Note hn = snapshot.get(i).copy();
                     hn.midi = harm.get(i).midi;
-                    notes.add(hn);
+                    harmNotes.add(hn);
                 }
-                double[] harmMono = renderSongInternal(progress, bpmOverride);
+                double[] harmMono = renderSongInternal(progress,
+                    bpmOverride, harmNotes, currentEngine);
                 int len = Math.max(mono.length, harmMono.length);
                 double[] mixed = new double[len];
                 System.arraycopy(mono, 0, mixed, 0, mono.length);
@@ -6282,15 +6316,13 @@ public class NoteEditActivity extends Activity {
                     for (int i = 0; i < mixed.length; i++)
                         mixed[i] *= 0.95 / peak;
                 mono = mixed;
-            } finally {
-                notes.clear();
-                notes.addAll(saved);
             }
         }
         lastRenderMono = mono;
         return mono;
     }
-    double[] renderSongInternal(RenderProgress progress, double bpmOverride)
+    double[] renderSongInternal(RenderProgress progress, double bpmOverride,
+                                List<Note> renderNotes, Sde engine)
             throws IOException {
         applyFieldsSilent();
         // 内蔵ボイス以外が選択中なのに音源が使えない場合は、
@@ -6305,11 +6337,14 @@ public class NoteEditActivity extends Activity {
                 + (singerLoadError.isEmpty() ? ""
                     : ": " + singerLoadError));
         if (useLineUnu && lineUnuEngine != null && lineUnuEngine.ready()) {
-            Sdp.ProjectData proj = toProjectData();
+            Sdp.ProjectData proj = toProjectData(renderNotes);
+            proj.engineId = engine.id;
             proj.bpm = bpmOverride > 0 ? bpmOverride : bpm();
             lastMissingCount = 0;
             double totalBeat = 0;
-            for (Note n : notes) totalBeat = Math.max(totalBeat, n.beat + n.len);
+            for (Note n : renderNotes)
+                totalBeat = Math.max(totalBeat, n.beat + n.len);
+            checkRenderDuration(totalBeat, proj.bpm);
             lastTotalBeat = totalBeat;
             final RenderProgress rp = progress;
             return LineUnu.synthesize(lineUnuEngine, proj,
@@ -6321,13 +6356,14 @@ public class NoteEditActivity extends Activity {
                     }
                 });
         }
-        List<Note> sorted = new ArrayList<Note>(notes);
+        List<Note> sorted = new ArrayList<Note>(renderNotes);
         Collections.sort(sorted, new Comparator<Note>() {
             public int compare(Note a, Note b) { return Double.compare(a.beat, b.beat); }
         });
         double bpm = bpmOverride > 0 ? bpmOverride : bpm(), spb = 60.0 / bpm;
         double totalBeat = 0;
         for (Note n : sorted) totalBeat = Math.max(totalBeat, n.beat + n.len);
+        checkRenderDuration(totalBeat, bpm);
         lastTotalBeat = totalBeat;
         int total = (int)((totalBeat * spb + 0.5) * FaveEngine.SR);
         int mixLen = Math.max(total, FaveEngine.SR / 2);
@@ -6370,7 +6406,7 @@ public class NoteEditActivity extends Activity {
                 preMs = 60; overlapMs = 0;  // 内蔵ボイス: 子音60msが拍の手前に来る
             }
             final double freq = 440.0 * Math.pow(2, (n.midi - 69) / 12.0);
-            Params p = currentEngine.params.withFlags(n.flags);
+            Params p = engine.params.withFlags(n.flags);
             if (!Double.isNaN(n.intensity)) p.intensity = n.intensity;
             if (!Double.isNaN(n.modulation)) p.modulation = n.modulation;
             if (!Double.isNaN(n.velocity)) p.velocity = n.velocity;
@@ -6383,7 +6419,7 @@ public class NoteEditActivity extends Activity {
             }
             FaveEngine.F0Curve curve = PitchCurve.curve(freq, n.bend, n.vibrato,
                 n.len * spb, preMs / 1000.0, prevFreq, portMs);
-            double[] rendered = currentEngine.isTsuru()
+            double[] rendered = engine.isTsuru()
                 ? TsuruEngine.render(seg, frq, p, targetMs, fixedMs, bpm, curve)
                 : FaveEngine.render(seg, frq, p, targetMs, fixedMs, bpm, curve);
             Envelope.Clip clip = new Envelope.Clip();
@@ -8348,25 +8384,13 @@ public class NoteEditActivity extends Activity {
     void compareEngine(final boolean tsuru, final TextView result) {
         result.setText(L("レンダリング中…", "Rendering…"));
         new Thread(new Runnable() { public void run() {
-            Sde saved = currentEngine;
-            boolean savedHarmony = harmonyOn;
             try {
-                harmonyOn = false;
-                currentEngine = tsuru ? Sde.builtinTsuru() : Sde.builtin();
-                // 先頭8拍だけ
-                List<Note> savedNotes = new ArrayList<Note>(notes);
+                // 先頭8拍だけ。共有フィールドは差し替えず引数で渡す
                 List<Note> head = new ArrayList<Note>();
-                for (Note n : savedNotes)
-                    if (n.beat < 8) head.add(n);
-                notes.clear();
-                notes.addAll(head);
-                double[] mono;
-                try {
-                    mono = renderSongInternal(null, bpm());
-                } finally {
-                    notes.clear();
-                    notes.addAll(savedNotes);
-                }
+                for (Note n : notes)
+                    if (n.beat < 8) head.add(n.copy());
+                double[] mono = renderSongInternal(null, bpm(), head,
+                    tsuru ? Sde.builtinTsuru() : Sde.builtin());
                 final double rms = Mixer.rms(mono);
                 runOnUiThread(new Runnable() { public void run() {
                     result.setText((tsuru ? "TSURU" : "LiSyn")
@@ -8377,9 +8401,6 @@ public class NoteEditActivity extends Activity {
                 runOnUiThread(new Runnable() { public void run() {
                     result.setText(L("失敗: ", "Failed: ") + errMsg(e));
                 } });
-            } finally {
-                currentEngine = saved;
-                harmonyOn = savedHarmony;
             }
         } }).start();
     }

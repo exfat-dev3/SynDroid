@@ -134,6 +134,36 @@ public class UpdateCheck {
         return any ? v : 0;
     }
 
+    /**
+     * APKダウンロードURLとして信頼できるか。
+     * GitHub ReleasesのアセットURL（github.com）と、そのリダイレクト先
+     * （*.githubusercontent.com）のみ許可し、平文httpや他ホストは弾く。
+     */
+    public static boolean isTrustedDownloadUrl(String url) {
+        String host = httpsHost(url);
+        return host != null && (host.equals("github.com")
+            || host.endsWith(".githubusercontent.com"));
+    }
+
+    /** リリースページURLとして信頼できるか（httpsのgithub.comのみ） */
+    public static boolean isTrustedPageUrl(String url) {
+        return "github.com".equals(httpsHost(url));
+    }
+
+    /** https URLなら小文字ホスト名、それ以外（http・不正・userinfo付き）はnull */
+    static String httpsHost(String url) {
+        if (url == null) return null;
+        try {
+            java.net.URI u = new java.net.URI(url.trim());
+            if (!"https".equalsIgnoreCase(u.getScheme())) return null;
+            if (u.getUserInfo() != null) return null;
+            String host = u.getHost();
+            return host == null ? null : host.toLowerCase(java.util.Locale.ROOT);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** 自動確認してよい時刻か（前回から24時間以上、または未確認） */
     public static boolean shouldAutoCheck(long lastCheckMs, long nowMs) {
         if (lastCheckMs <= 0) return true;
@@ -165,6 +195,7 @@ public class UpdateCheck {
         r.name = str(m.get("name"));
         r.body = str(m.get("body"));
         r.htmlUrl = str(m.get("html_url"));
+        if (!isTrustedPageUrl(r.htmlUrl)) r.htmlUrl = "";
         r.prerelease = Boolean.TRUE.equals(m.get("prerelease"));
         Object assets = m.get("assets");
         if (assets instanceof List) {
@@ -176,7 +207,8 @@ public class UpdateCheck {
                 if (!name.toLowerCase(java.util.Locale.ROOT).endsWith(".apk"))
                     continue;
                 String url = str(a.get("browser_download_url"));
-                if (url.isEmpty()) continue;
+                // GitHub以外を指すAPKはダウンロード対象にしない
+                if (!isTrustedDownloadUrl(url)) continue;
                 long size = -1;
                 Object sz = a.get("size");
                 if (sz instanceof Number) size = ((Number) sz).longValue();

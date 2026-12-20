@@ -45,20 +45,37 @@ public class Sde {
         return s;
     }
 
-    public static Sde parse(byte[] zipBytes) throws IOException {
+    /** ZIP内のJSONエントリを上限付きで読む（zip bomb対策）。無ければnull */
+    static String readZipJson(byte[] zipBytes, String baseName, int maxBytes)
+            throws IOException {
         ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes));
-        ZipEntry e; String json = null;
-        byte[] buf = new byte[16384];
-        while ((e = zis.getNextEntry()) != null) {
-            String base = e.getName().replace('\\','/');
-            base = base.substring(base.lastIndexOf('/') + 1);
-            if (base.equals("engine.json")) {
+        try {
+            ZipEntry e;
+            byte[] buf = new byte[16384];
+            int entries = 0;
+            while ((e = zis.getNextEntry()) != null) {
+                if (++entries > 10000)
+                    throw new IOException("ZIPのエントリが多すぎます");
+                String base = e.getName().replace('\\', '/');
+                base = base.substring(base.lastIndexOf('/') + 1);
+                if (!base.equals(baseName)) continue;
                 ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                int n; while ((n = zis.read(buf)) > 0) bos.write(buf, 0, n);
-                json = new String(bos.toByteArray(), Charset.forName("UTF-8"));
+                int n;
+                while ((n = zis.read(buf)) > 0) {
+                    bos.write(buf, 0, n);
+                    if (bos.size() > maxBytes)
+                        throw new IOException(baseName + " が大きすぎます");
+                }
+                return new String(bos.toByteArray(), Charset.forName("UTF-8"));
             }
+            return null;
+        } finally {
+            zis.close();
         }
-        zis.close();
+    }
+
+    public static Sde parse(byte[] zipBytes) throws IOException {
+        String json = readZipJson(zipBytes, "engine.json", 4 * 1024 * 1024);
         if (json == null) throw new IOException("engine.json がありません");
         Object root = new JsonParser(json).parse();
         if (!(root instanceof Map)) throw new IOException("engine.json の形式が不正です");
@@ -144,12 +161,15 @@ public class Sde {
     }
     static String str(Object o) { return o instanceof String ? (String)o : ""; }
     static double num(Object o, double def) {
-        return o instanceof Number ? ((Number)o).doubleValue() : def;
+        if (!(o instanceof Number)) return def;
+        double v = ((Number) o).doubleValue();
+        // 1e999等のInfinity/NaNは既定値へ（描画・合成の暴走防止）
+        return Double.isNaN(v) || Double.isInfinite(v) ? def : v;
     }
 
     /** 最小JSONパーサ（object/array/string/number/bool/null） */
     static class JsonParser {
-        final String s; int pos;
+        final String s; int pos; int depth;
         JsonParser(String s) { this.s = s; }
         Object parse() throws IOException {
             Object v = value(); ws();
@@ -161,8 +181,16 @@ public class Sde {
             ws();
             if (pos >= s.length()) throw new IOException("JSONが途中で終わっています");
             char c = s.charAt(pos);
-            if (c == '{') return object();
-            if (c == '[') return array();
+            if (c == '{' || c == '[') {
+                // [[[[... のような深い入れ子でスタックを溢れさせない
+                if (++depth > 100)
+                    throw new IOException("JSONの入れ子が深すぎます");
+                try {
+                    return c == '{' ? object() : array();
+                } finally {
+                    depth--;
+                }
+            }
             if (c == '"') return string();
             if (s.startsWith("true", pos)) { pos += 4; return Boolean.TRUE; }
             if (s.startsWith("false", pos)) { pos += 5; return Boolean.FALSE; }
@@ -209,7 +237,13 @@ public class Sde {
                     else if (e == 'r') sb.append('\r'); else if (e == 'b') sb.append('\b');
                     else if (e == 'f') sb.append('\f');
                     else if (e == 'u' && pos + 4 <= s.length()) {
-                        sb.append((char)Integer.parseInt(s.substring(pos, pos+4), 16)); pos += 4;
+                        try {
+                            sb.append((char)Integer.parseInt(
+                                s.substring(pos, pos+4), 16));
+                        } catch (NumberFormatException ex) {
+                            throw new IOException("JSONの\\uエスケープが不正です");
+                        }
+                        pos += 4;
                     } else sb.append(e);
                 } else sb.append(c);
             }

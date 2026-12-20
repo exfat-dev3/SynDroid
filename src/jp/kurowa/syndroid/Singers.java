@@ -98,9 +98,13 @@ public class Singers {
             try {
                 byte[] buf = new byte[65536]; int n;
                 while ((n = in.read(buf)) > 0) {
+                    len += n;
+                    if (len > 2L * 1024 * 1024 * 1024)
+                        throw new IOException(
+                            "音源ZIPが大きすぎます（上限2GB）"
+                            + " / voicebank ZIP too large (limit 2GB)");
                     out.write(buf, 0, n);
                     md.update(buf, 0, n);
-                    len += n;
                 }
             } finally { out.close(); in.close(); }
             Enunu.Info enunuInfo = null;
@@ -137,6 +141,9 @@ public class Singers {
             File dest = new File(d, id + ".zip");
             if (dest.exists()) dest.delete();
             if (!tmp.renameTo(dest)) throw new IOException("音源ZIPを保存できません");
+            // metaは改行区切りのため、音源名の改行で壊れないよう除去
+            name = name.replaceAll("[\r\n]+", " ").trim();
+            if (name.isEmpty()) name = "Singer";
             writeBytes(new File(d, id + ".meta"),
                 (name + "\n" + count + "\n" + (isEnunu ? "ENUNU" : "UTAU") + "\n")
                     .getBytes(Charset.forName("UTF-8")));
@@ -151,9 +158,18 @@ public class Singers {
         }
     }
 
+    /**
+     * シンガーIDの形式検証。プロジェクトファイル由来のIDで
+     * singers/ の外（../等）を指せないようにする。
+     */
+    static boolean validId(String id) {
+        return id != null && id.matches("s[0-9a-f]{16}_[0-9]{1,12}");
+    }
+
     /** シンガーの音源を開く（解析のみ、WAVは遅延読み込み）。内蔵ボイスなら null。 */
     public static Voicebank loadBank(Context c, String id) throws IOException {
         if (id == null || BUILTIN_ID.equals(id)) return null;
+        if (!validId(id)) throw new IOException("singer not found: " + id);
         File f = new File(dir(c), id + ".zip");
         if (!f.exists()) throw new IOException("singer not found: " + id);
         return Voicebank.loadZip(f);
@@ -161,13 +177,13 @@ public class Singers {
 
     /** シンガーのZIPファイル（LineUnU推論用）。無ければ null */
     public static File zipFile(Context c, String id) {
-        if (id == null || BUILTIN_ID.equals(id)) return null;
+        if (id == null || BUILTIN_ID.equals(id) || !validId(id)) return null;
         File f = new File(dir(c), id + ".zip");
         return f.exists() ? f : null;
     }
 
     public static boolean delete(Context c, String id) {
-        if (id == null || BUILTIN_ID.equals(id)) return false;
+        if (id == null || BUILTIN_ID.equals(id) || !validId(id)) return false;
         boolean a = new File(dir(c), id + ".zip").delete();
         boolean b = new File(dir(c), id + ".meta").delete();
         return a || b;

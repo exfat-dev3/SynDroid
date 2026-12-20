@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 37;
-    public static final String VERSION_NAME = "2.1.0";
+    public static final int VERSION_CODE = 38;
+    public static final String VERSION_NAME = "2.1.1";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("2.1.1",
+            "・セキュリティ・安定性の修正: OTAアップデートはGitHub配下のURLからのみAPKをダウンロードし、サイズ上限と署名（同一パッケージ・同一署名）の事前検証を追加。共有プロバイダが共有フォルダ外のファイルを渡さないよう厳格化\n・不正・巨大ファイル対策: ZIP展開（.sdp/.sde/音源/ENUNU入れ子ZIP）、プロジェクトJSON、pickle（.pth）、ファイル読み込みに上限と境界チェックを追加し、壊れたファイルで落ちたりメモリを食い潰したりしないようにした。シンガーIDによるパス走査も防止\n・ハーモニー生成・エンジン聴き比べのレンダリング中に編集すると変更が消えることがある競合を修正（スナップショットで合成）",
+            "\u2022 Security and stability fixes: OTA updates now only download APKs from GitHub URLs, with a download size cap and pre-install verification that the APK has the same package and signature. The share provider can no longer hand out files outside the share folder\n\u2022 Hardening against malformed or oversized files: size caps and bounds checks for ZIP extraction (.sdp/.sde/voicebanks/nested ENUNU ZIPs), project JSON, pickle (.pth) parsing, and file loading, so broken files cannot crash the app or exhaust memory. Path traversal via singer IDs is also blocked\n\u2022 Fixed a race where editing during harmony generation or engine comparison rendering could lose changes (rendering now uses a snapshot)"));
         list.add(new Entry("2.1.0",
             "・OTAアップデート機能を追加: 起動時（1日1回まで、設定でOFF可）と、設定／その他タブの「アップデートを確認」ボタンでGitHub Releasesの最新版を確認し、新版があればリリースノートを表示してAPKをダウンロード→そのままインストールできます（進捗表示・キャンセル可）。「不明なアプリのインストール許可」が必要な場合は設定画面へ案内します\n・通信はアップデート確認（GitHub API）とAPKダウンロードのみで、個人情報は送信しません。歌唱・編集・LineUnU等の既存機能は従来どおりオフラインで動きます",
             "\u2022 Added OTA updates: SynDroid checks GitHub Releases for a new version at startup (once a day, can be turned off in Settings) and from the Check for Updates button in Settings / the More tab. If a new version exists, it shows the release notes and can download the APK and install it in place (with progress and cancel). If the install-unknown-apps permission is needed, it guides you to Settings\n\u2022 Network use is limited to the update check (GitHub API) and the APK download; no personal information is sent. Singing, editing, LineUnU and all existing features still work fully offline"));

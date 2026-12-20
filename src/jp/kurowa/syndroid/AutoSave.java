@@ -36,25 +36,18 @@ public class AutoSave {
         Data d = new Data();
         d.project = Sdp.parse(bytes);
         d.savedAt = 0;
-        ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(bytes));
-        ZipEntry e;
-        byte[] buf = new byte[4096];
-        while ((e = zis.getNextEntry()) != null) {
-            String base = e.getName().replace('\\', '/');
-            base = base.substring(base.lastIndexOf('/') + 1);
-            if (!base.equals("autosave.json")) continue;
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            int n; while ((n = zis.read(buf)) > 0) bos.write(buf, 0, n);
-            try {
-                Object root = new Sde.JsonParser(
-                    new String(bos.toByteArray(), Charset.forName("UTF-8"))).parse();
+        try {
+            String meta = Sde.readZipJson(bytes, "autosave.json",
+                1024 * 1024);
+            if (meta != null) {
+                Object root = new Sde.JsonParser(meta).parse();
                 if (root instanceof Map)
-                    d.savedAt = (long) Sde.num(((Map<?, ?>) root).get("savedAt"), 0);
-            } catch (Exception ignored) {
-                // 時刻が読めなくてもプロジェクト自体は復元できる
+                    d.savedAt = (long) Sde.num(
+                        ((Map<?, ?>) root).get("savedAt"), 0);
             }
+        } catch (Exception ignored) {
+            // 時刻が読めなくてもプロジェクト自体は復元できる
         }
-        zis.close();
         return d;
     }
 

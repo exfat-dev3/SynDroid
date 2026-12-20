@@ -601,12 +601,25 @@ public class StartPageActivity extends Activity {
         startActivityForResult(i, req);
     }
     byte[] readAll(Uri uri) throws IOException {
+        return readAll(uri, 64L * 1024 * 1024);
+    }
+    /** 上限付き読み込み（巨大ファイル・無限ストリームでOOMさせない） */
+    byte[] readAll(Uri uri, long maxBytes) throws IOException {
         InputStream in = getContentResolver().openInputStream(uri);
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        byte[] buf = new byte[65536]; int n;
-        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-        in.close();
-        return bos.toByteArray();
+        if (in == null) throw new IOException("ファイルを開けません");
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[65536]; int n;
+            while ((n = in.read(buf)) > 0) {
+                if (bos.size() + n > maxBytes)
+                    throw new IOException("ファイルが大きすぎます（上限"
+                        + (maxBytes / 1048576) + "MB）");
+                bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
+        } finally {
+            in.close();
+        }
     }
 
     @Override protected void onActivityResult(int req, int result, Intent data) {
