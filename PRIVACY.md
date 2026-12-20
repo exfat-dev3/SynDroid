@@ -21,8 +21,7 @@ SynDroid は、ユーザーの個人情報を収集しません（SynSpaceへ投
   個人情報は送信しません。自動確認は設定でOFFにできます。
   歌唱・編集・LineUnU等の機能はオフラインで動作します。
 - SynSpaceの通信先は、デフォルトでは開発者のSynSpaceサーバー
-  （現在 `http://100.93.193.75:8940`、将来Tailscale Funnelの
-  https固定URLへ差し替え予定）です。設定でサーバーURLを変更した
+  （`https://nmakadt-diginnos-pc.tail8adbc1.ts.net`、Tailscale Funnelで公開）です。設定でサーバーURLを変更した
   場合は、そのURLのサーバーが通信先になります。曲を投稿すると、
   タイトル・作者名・WAV（と付けた場合はプロジェクト .sdp）が
   そのサーバーへ送られ、公開されます。一覧・再生・いいねでは
@@ -49,8 +48,7 @@ server you post to; see below).
   information and can be turned off in Settings. Singing, editing,
   LineUnU and other features work fully offline.
 - SynSpace talks to the developer's SynSpace server by default
-  (currently `http://100.93.193.75:8940`, to be replaced by a fixed
-  Tailscale Funnel https URL). If you change the server URL in
+  (`https://nmakadt-diginnos-pc.tail8adbc1.ts.net`, published via Tailscale Funnel). If you change the server URL in
   Settings, that server becomes the destination instead. When you
   post a song, the title, author name and WAV (plus the project .sdp
   if included) are sent to that server and published. Listing,

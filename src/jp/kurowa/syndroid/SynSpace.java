@@ -26,7 +26,7 @@ public class SynSpace {
      * （将来 Tailscale Funnel の https://<マシン名>.<tailnet>.ts.net
      *   固定URLが取れたら、この定数を書き換える）
      */
-    public static final String DEFAULT_BASE_URL = "http://100.93.193.75:8940";
+    public static final String DEFAULT_BASE_URL = "https://nmakadt-diginnos-pc.tail8adbc1.ts.net";
 
     /** 一覧の1ページ件数 */
     public static final int PAGE_LIMIT = 50;

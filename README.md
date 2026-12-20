@@ -61,8 +61,7 @@ GitHub Releases（https://github.com/exfat-dev3/SynDroid/releases）
   プロジェクト（.sdp）を付けるかどうかも選べます。
   進捗表示・キャンセル可、成功／失敗はトーストで知らせます
 - サーバー: デフォルトは開発者のSynSpaceサーバー
-  （`http://100.93.193.75:8940`、将来Tailscale Funnelの
-  `https://<マシン名>.<tailnet>.ts.net` 固定URLへ差し替え予定）で、
+  （`https://nmakadt-diginnos-pc.tail8adbc1.ts.net`、Tailscale Funnelで公開）で、
   スタート画面の設定／SynSpace画面の「サーバー設定」から
   URLを変更できます（末尾スラッシュは自動で正規化、空欄で
   デフォルトに戻ります）。設定で変更した場合は、そのURLの
@@ -70,9 +69,8 @@ GitHub Releases（https://github.com/exfat-dev3/SynDroid/releases）
 - 送信されるデータ: 投稿時にタイトル・作者名・WAV（と付けた場合は
   .sdp）がサーバーへ送られ、公開されます。一覧・再生・いいねでは
   曲の取得といいねの送信だけを行います
-- 平文httpが使えるのはデフォルトサーバー（100.93.193.75）だけで、
-  ネットワークセキュリティ設定でそのIPに限定して許可しています。
-  別のサーバーを指定する場合はhttpsのURLにしてください。
+- 平文httpは全面禁止で、通信はhttpsのみです。
+  別のサーバーを指定する場合もhttpsのURLにしてください。
   サーバーに接続できないときは理由をトーストで表示します
 
 ## エンジン

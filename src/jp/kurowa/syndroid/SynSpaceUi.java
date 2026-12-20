@@ -111,9 +111,9 @@ public class SynSpaceUi {
         String msg = e.getMessage();
         if (msg != null && msg.indexOf("Cleartext") >= 0)
             return new IOException(L(
-                "平文httpはデフォルトサーバー以外では使えません。"
+                "平文httpは使えません。"
                     + "httpsのURLを設定してください",
-                "Plain http is only allowed for the default server. "
+                "Plain http is not allowed. "
                     + "Please use an https URL"));
         if (e instanceof IOException) return (IOException) e;
         return new IOException(msg != null ? msg
@@ -345,14 +345,12 @@ public class SynSpaceUi {
                 + "プロジェクト）がこのサーバーへ送られます。"
                 + "空欄で保存するとデフォルト（"
                 + SynSpace.DEFAULT_BASE_URL + "）に戻ります。"
-                + "平文httpが使えるのはデフォルトサーバーだけで、"
-                + "別のサーバーを指定する場合はhttpsのURLにしてください。",
+                + "平文httpは使えないので、httpsのURLにしてください。",
             "When you post, the title, author name and WAV (plus the "
                 + "project .sdp if included) are sent to this server. "
                 + "Save an empty field to return to the default ("
-                + SynSpace.DEFAULT_BASE_URL + "). Plain http is only "
-                + "allowed for the default server; use an https URL for "
-                + "any other server."));
+                + SynSpace.DEFAULT_BASE_URL + "). Plain http is not "
+                + "allowed; please use an https URL."));
         form.addView(note);
 
         new AlertDialog.Builder(activity)
