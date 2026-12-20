@@ -286,6 +286,8 @@ public class StartPageActivity extends Activity {
         } else {
             AppUi.maybeShowReleaseNotes(this);
         }
+        // OTAアップデート自動確認（設定ON・1日1回まで、新版時のみ通知）
+        UpdateUi.maybeAutoCheck(this);
     }
 
     /** サンプル曲（内蔵ボイスですぐ再生できるデモ）を開く */
@@ -672,6 +674,8 @@ public class StartPageActivity extends Activity {
         refreshAutosave();
         refreshRecent();
         updateVersionLabel();
+        // インストール許可の設定から戻ったら保留中の更新を再開
+        UpdateUi.maybeResumeInstall(this);
     }
 
     void refreshSettingsSingers(String selectId) {
@@ -956,6 +960,40 @@ public class StartPageActivity extends Activity {
             AppUi.addExperimentalSection(this, form, null);
         }
 
+
+        // アップデート（OTA: GitHub Releases確認）
+        form.addView(sectionLabel(Strings.en ? "Updates" : "アップデート"));
+        final CheckBox autoUpdateCheck = new CheckBox(this);
+        autoUpdateCheck.setText(Strings.en
+            ? "Check for updates automatically (once a day)"
+            : "起動時に自動でアップデートを確認（1日1回まで）");
+        autoUpdateCheck.setChecked(getSharedPreferences("syndroid", MODE_PRIVATE)
+            .getBoolean(UpdateUi.PREF_AUTO, true));
+        autoUpdateCheck.setOnCheckedChangeListener(
+            new CompoundButton.OnCheckedChangeListener() {
+                public void onCheckedChanged(CompoundButton b, boolean checked) {
+                    getSharedPreferences("syndroid", MODE_PRIVATE).edit()
+                        .putBoolean(UpdateUi.PREF_AUTO, checked).apply();
+                }
+            });
+        form.addView(autoUpdateCheck);
+        Button updateCheckBtn = new Button(this);
+        updateCheckBtn.setText((Strings.en
+            ? "Check for Updates" : "アップデートを確認")
+            + " (v" + ReleaseNotes.VERSION_NAME + ")");
+        updateCheckBtn.setAllCaps(false);
+        updateCheckBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                UpdateUi.check(StartPageActivity.this, true);
+            }
+        });
+        form.addView(updateCheckBtn);
+        TextView updateNote = new TextView(this);
+        updateNote.setText(Strings.en
+            ? "Checks GitHub Releases only; no personal information is sent."
+            : "確認先はGitHub Releasesのみで、個人情報は送信しません。");
+        updateNote.setTextSize(12);
+        form.addView(updateNote);
 
         // リリースノート
         form.addView(sectionLabel(Strings.releaseNotes));

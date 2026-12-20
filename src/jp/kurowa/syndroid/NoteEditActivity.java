@@ -254,6 +254,11 @@ public class NoteEditActivity extends Activity {
         if (roll != null) roll.invalidate();
         if (dirty) scheduleAutosave();
     }
+    @Override protected void onResume() {
+        super.onResume();
+        // インストール許可の設定から戻ったら保留中の更新を再開
+        UpdateUi.maybeResumeInstall(this);
+    }
     @Override protected void onPause() {
         super.onPause();
         handler.removeCallbacks(autosaveRunnable);
@@ -5476,6 +5481,16 @@ public class NoteEditActivity extends Activity {
         moreButton(form, L("プロジェクト統計", "Project Statistics"), 97);
         moreButton(form, L("キーボードショートカット", "Keyboard Shortcuts"), 99);
         moreButton(form, Strings.info, 40);
+        Button updateBtn = btn(L("アップデートを確認", "Check for Updates"),
+            new View.OnClickListener() {
+                public void onClick(View v) {
+                    UpdateUi.check(NoteEditActivity.this, true);
+                }
+            });
+        updateBtn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        updateBtn.setTextSize(15);
+        updateBtn.setPadding(dp(14), 0, dp(14), 0);
+        form.addView(updateBtn, moreLp());
         ScrollView scroll = new ScrollView(this);
         scroll.addView(form);
         LinearLayout page = new LinearLayout(this);

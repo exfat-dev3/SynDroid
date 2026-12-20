@@ -542,7 +542,15 @@ public class Beta {
                  "Yes, v2.0.0 is a stable release. Only ENUNU support "
                  + "(LineUnU) is a beta feature. Still, keep backups of "
                  + "important songs (exported WAV files and saved "
-                 + "projects)."}
+                 + "projects)."},
+                {"How do updates work? Does the app use the network?",
+                 "SynDroid checks GitHub Releases for a new version at "
+                 + "startup (once a day; can be turned off in Settings) "
+                 + "and from the Check for Updates button. If a new "
+                 + "version exists, it can download the APK and install "
+                 + "it. That check and download are the only network use; "
+                 + "no personal information is sent, and singing/editing "
+                 + "works fully offline."}
             };
         }
         return new String[][] {
@@ -577,7 +585,13 @@ public class Beta {
             {"正式版（Stable）ですか？",
              "はい、v2.0.0は正式版です。ベータ機能なのはENUNU対応"
              + "（LineUnU）だけです。大事な曲は書き出したWAVと保存した"
-             + "プロジェクトの両方でバックアップしておくと安心です。"}
+             + "プロジェクトの両方でバックアップしておくと安心です。"},
+            {"アップデートはどうなりますか？通信しますか？",
+             "起動時（1日1回まで、設定でOFF可）と「アップデートを確認」"
+             + "ボタンでGitHub Releasesの最新版を確認し、新版があればAPKを"
+             + "ダウンロードしてインストールできます。通信はその確認と"
+             + "ダウンロードだけで、個人情報は送信しません。歌唱・編集は"
+             + "オフラインで動きます。"}
         };
     }
 }

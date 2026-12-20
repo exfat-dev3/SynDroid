@@ -1,0 +1,1 @@
+Added a sister-app card for Shiftroid (a VocalShifter-style pitch editor) on the home screen. Tap to open GitHub; close it with the × button and re-enable it in Settings.

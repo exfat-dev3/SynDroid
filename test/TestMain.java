@@ -1476,38 +1476,37 @@ public class TestMain {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
             // v1.3.7 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 22 && notes.get(0).version.equals("2.0.2")
-                && notes.get(1).version.equals("2.0.1")
-                && notes.get(2).version.equals("2.0.0")
-                && notes.get(3).version.equals("1.4.0-beta.7")
-                && notes.get(4).version.equals("1.4.0-beta.6")
-                && notes.get(5).version.equals("1.4.0-beta.5")
-                && notes.get(6).version.equals("1.4.0-beta.4")
-                && notes.get(7).version.equals("1.4.0-beta.3")
-                && notes.get(8).version.equals("1.4.0-beta.2")
-                && notes.get(9).version.equals("1.4.0-beta.1")
-                && notes.get(10).version.equals("1.3.7")
-                && notes.get(11).version.equals("1.3.6")
-                && notes.get(12).version.equals("1.3.5")
-                && notes.get(13).version.equals("1.3.4")
-                && notes.get(14).version.equals("1.3.3")
-                && notes.get(15).version.equals("1.3.2")
-                && notes.get(16).version.equals("1.3.1")
-                && notes.get(17).version.equals("1.3")
-                && notes.get(18).version.equals("1.2.1")
-                && notes.get(19).version.equals("1.2")
-                && notes.get(20).version.equals("1.1-pre")
-                && notes.get(21).version.equals("1.0")
+                notes.size() == 23 && notes.get(0).version.equals("2.1.0")
+                && notes.get(1).version.equals("2.0.2")
+                && notes.get(2).version.equals("2.0.1")
+                && notes.get(3).version.equals("2.0.0")
+                && notes.get(4).version.equals("1.4.0-beta.7")
+                && notes.get(5).version.equals("1.4.0-beta.6")
+                && notes.get(6).version.equals("1.4.0-beta.5")
+                && notes.get(7).version.equals("1.4.0-beta.4")
+                && notes.get(8).version.equals("1.4.0-beta.3")
+                && notes.get(9).version.equals("1.4.0-beta.2")
+                && notes.get(10).version.equals("1.4.0-beta.1")
+                && notes.get(11).version.equals("1.3.7")
+                && notes.get(12).version.equals("1.3.6")
+                && notes.get(13).version.equals("1.3.5")
+                && notes.get(14).version.equals("1.3.4")
+                && notes.get(15).version.equals("1.3.3")
+                && notes.get(16).version.equals("1.3.2")
+                && notes.get(17).version.equals("1.3.1")
+                && notes.get(18).version.equals("1.3")
+                && notes.get(19).version.equals("1.2.1")
+                && notes.get(20).version.equals("1.2")
+                && notes.get(21).version.equals("1.1-pre")
+                && notes.get(22).version.equals("1.0")
                 && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
-                && !notes.get(2).ja.isEmpty() && !notes.get(2).en.isEmpty()
-                && !notes.get(3).ja.isEmpty() && !notes.get(3).en.isEmpty()
-                && !notes.get(4).ja.isEmpty() && !notes.get(4).en.isEmpty(),
+                && !notes.get(3).ja.isEmpty() && !notes.get(3).en.isEmpty(),
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("2.0.2")
-                && ReleaseNotes.VERSION_CODE == 36
-                && ReleaseNotes.text(false).contains("v2.0.2")
+                && ReleaseNotes.VERSION_NAME.equals("2.1.0")
+                && ReleaseNotes.VERSION_CODE == 37
+                && ReleaseNotes.text(false).contains("v2.1.0")
                 && ReleaseNotes.text(false).contains("v2.0.0")
                 && ReleaseNotes.text(false).contains("v1.4.0-beta.7")
                 && ReleaseNotes.text(false).contains("v1.3.5")
@@ -2464,6 +2463,77 @@ public class TestMain {
                     && sfeat[1][62] == 1,
                     sph.size() + " phones");
             }
+
+        // ---- OTAアップデート: バージョン比較 ----
+        check("update-compare-basic",
+            UpdateCheck.compareVersions("v2.0.2", "v2.1.0") < 0
+            && UpdateCheck.compareVersions("2.1.0", "2.0.2") > 0
+            && UpdateCheck.compareVersions("v2.1.0", "2.1.0") == 0
+            && UpdateCheck.compareVersions("2.1", "2.1.0") == 0
+            && UpdateCheck.compareVersions("2.0.10", "2.0.9") > 0
+            && UpdateCheck.compareVersions("2.0.2+build5", "2.0.2") == 0,
+            "");
+        check("update-compare-prerelease",
+            UpdateCheck.compareVersions("1.4.0-beta.7", "1.4.0") < 0
+            && UpdateCheck.compareVersions("1.4.0-beta.7", "1.4.0-beta.6") > 0
+            && UpdateCheck.compareVersions("v1.1-pre", "1.1") < 0
+            && UpdateCheck.compareVersions("2.1.0-beta.1", "2.0.2") > 0
+            && UpdateCheck.compareVersions("1.0-alpha", "1.0-alpha.1") < 0
+            && UpdateCheck.compareVersions("1.0-alpha.1", "1.0-alpha.beta") < 0
+            && UpdateCheck.compareVersions("1.0-beta", "1.0-beta.2") < 0
+            && UpdateCheck.compareVersions("1.0-beta.2", "1.0-rc.1") < 0,
+            "");
+        check("update-is-newer",
+            UpdateCheck.isNewer("v2.1.0", "2.0.2")
+            && !UpdateCheck.isNewer("v2.0.2", "2.0.2")
+            && !UpdateCheck.isNewer("v2.0.1", "2.0.2")
+            && !UpdateCheck.isNewer("", "2.0.2")
+            && !UpdateCheck.isNewer(null, "2.0.2"),
+            "");
+        // ---- OTAアップデート: GitHub Releases JSON解析 ----
+        try {
+            String json = "{\"tag_name\":\"v2.1.0\",\"name\":\"SynDroid v2.1.0\","
+                + "\"body\":\"line1\\r\\nline2\",\"prerelease\":false,"
+                + "\"html_url\":\"https://github.com/exfat-dev3/SynDroid/releases/tag/v2.1.0\","
+                + "\"assets\":["
+                + "{\"name\":\"other.apk\",\"size\":111,"
+                + "\"browser_download_url\":\"https://example.com/other.apk\"},"
+                + "{\"name\":\"syndroid.apk\",\"size\":722444,"
+                + "\"browser_download_url\":\"https://example.com/syndroid.apk\"},"
+                + "{\"name\":\"lisyn.sde\",\"size\":222,"
+                + "\"browser_download_url\":\"https://example.com/lisyn.sde\"}]}";
+            UpdateCheck.Release rel = UpdateCheck.parseRelease(json);
+            check("update-parse-release",
+                "2.1.0".equals(rel.version()) && rel.hasApk()
+                && "syndroid.apk".equals(rel.apkName)
+                && rel.apkSize == 722444 && !rel.prerelease
+                && rel.body.contains("line2"),
+                rel.tag + " " + rel.apkName + " " + rel.apkSize);
+            String json2 = "{\"tag_name\":\"v2.2.0-beta.1\",\"assets\":[]}";
+            UpdateCheck.Release rel2 = UpdateCheck.parseRelease(json2);
+            check("update-parse-no-apk",
+                !rel2.hasApk() && "2.2.0-beta.1".equals(rel2.version()), "");
+            boolean tagRejected = false;
+            try { UpdateCheck.parseRelease("{\"assets\":[]}"); }
+            catch (Exception e) { tagRejected = true; }
+            check("update-parse-no-tag", tagRejected, "");
+        } catch (Exception e) {
+            check("update-parse-release", false, String.valueOf(e));
+        }
+        check("update-auto-interval",
+            UpdateCheck.shouldAutoCheck(0, 1000000)
+            && !UpdateCheck.shouldAutoCheck(1000000, 1000000 + 3600000)
+            && UpdateCheck.shouldAutoCheck(1000000,
+                   1000000 + UpdateCheck.AUTO_INTERVAL_MS),
+            "");
+        check("update-notes-head",
+            "abc".equals(UpdateCheck.notesHead("abc", 10))
+            && UpdateCheck.notesHead("abcdefghij", 4).startsWith("abcd")
+            && "".equals(UpdateCheck.notesHead(null, 4)),
+            "");
+        check("update-version-consistency",
+            ReleaseNotes.all().get(0).version.equals(ReleaseNotes.VERSION_NAME),
+            ReleaseNotes.VERSION_NAME);
 
         System.out.println("ALL TESTS PASSED");
     }

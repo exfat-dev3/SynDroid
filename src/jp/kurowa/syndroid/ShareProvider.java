@@ -33,6 +33,8 @@ public class ShareProvider extends ContentProvider {
         String n = uri.getLastPathSegment();
         if (n != null && n.toLowerCase(java.util.Locale.ROOT).endsWith(".wav"))
             return "audio/wav";
+        if (n != null && n.toLowerCase(java.util.Locale.ROOT).endsWith(".apk"))
+            return "application/vnd.android.package-archive";
         return "application/octet-stream";
     }
     public Cursor query(Uri u, String[] p, String s, String[] a, String o) { return null; }

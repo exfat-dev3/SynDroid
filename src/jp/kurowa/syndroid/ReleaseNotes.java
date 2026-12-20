@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 36;
-    public static final String VERSION_NAME = "2.0.2";
+    public static final int VERSION_CODE = 37;
+    public static final String VERSION_NAME = "2.1.0";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("2.1.0",
+            "・OTAアップデート機能を追加: 起動時（1日1回まで、設定でOFF可）と、設定／その他タブの「アップデートを確認」ボタンでGitHub Releasesの最新版を確認し、新版があればリリースノートを表示してAPKをダウンロード→そのままインストールできます（進捗表示・キャンセル可）。「不明なアプリのインストール許可」が必要な場合は設定画面へ案内します\n・通信はアップデート確認（GitHub API）とAPKダウンロードのみで、個人情報は送信しません。歌唱・編集・LineUnU等の既存機能は従来どおりオフラインで動きます",
+            "\u2022 Added OTA updates: SynDroid checks GitHub Releases for a new version at startup (once a day, can be turned off in Settings) and from the Check for Updates button in Settings / the More tab. If a new version exists, it shows the release notes and can download the APK and install it in place (with progress and cancel). If the install-unknown-apps permission is needed, it guides you to Settings\n\u2022 Network use is limited to the update check (GitHub API) and the APK download; no personal information is sent. Singing, editing, LineUnU and all existing features still work fully offline"));
         list.add(new Entry("2.0.2",
             "・スタート画面の姉妹アプリ「Shiftroid」紹介カードを常時表示にしました。閉じる（×）ボタンと設定の表示切替を無くし、以前非表示にしていた場合も表示されます",
             "\u2022 The Shiftroid sister-app card on the home screen is now always shown. The close (\u00d7) button and the Settings toggle were removed, and the card reappears even if it was hidden before"));

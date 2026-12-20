@@ -1,0 +1,1 @@
+Added OTA updates. SynDroid checks GitHub Releases at startup (once a day, can be turned off) and from the Check for Updates button, then downloads and installs the new APK in place. Network use is limited to the update check and download; no personal information is sent.
