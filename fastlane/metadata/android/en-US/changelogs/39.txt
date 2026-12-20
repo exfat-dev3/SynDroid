@@ -1,0 +1,1 @@
+Added SynSpace, a place to share your songs. Listen to everyone's posts from the home screen (play, like, open the project), and post your own song from the editor's More tab. The server URL can be changed in Settings. Posting sends the title, author name and WAV (plus the .sdp if included) to the server.

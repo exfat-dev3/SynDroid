@@ -1476,37 +1476,39 @@ public class TestMain {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
             // v1.3.7 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 24 && notes.get(0).version.equals("2.1.1")
-                && notes.get(1).version.equals("2.1.0")
-                && notes.get(2).version.equals("2.0.2")
-                && notes.get(3).version.equals("2.0.1")
-                && notes.get(4).version.equals("2.0.0")
-                && notes.get(5).version.equals("1.4.0-beta.7")
-                && notes.get(6).version.equals("1.4.0-beta.6")
-                && notes.get(7).version.equals("1.4.0-beta.5")
-                && notes.get(8).version.equals("1.4.0-beta.4")
-                && notes.get(9).version.equals("1.4.0-beta.3")
-                && notes.get(10).version.equals("1.4.0-beta.2")
-                && notes.get(11).version.equals("1.4.0-beta.1")
-                && notes.get(12).version.equals("1.3.7")
-                && notes.get(13).version.equals("1.3.6")
-                && notes.get(14).version.equals("1.3.5")
-                && notes.get(15).version.equals("1.3.4")
-                && notes.get(16).version.equals("1.3.3")
-                && notes.get(17).version.equals("1.3.2")
-                && notes.get(18).version.equals("1.3.1")
-                && notes.get(19).version.equals("1.3")
-                && notes.get(20).version.equals("1.2.1")
-                && notes.get(21).version.equals("1.2")
-                && notes.get(22).version.equals("1.1-pre")
-                && notes.get(23).version.equals("1.0")
-                && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
-                && !notes.get(3).ja.isEmpty() && !notes.get(3).en.isEmpty(),
+                notes.size() == 25 && notes.get(0).version.equals("2.2.0")
+                && notes.get(1).version.equals("2.1.1")
+                && notes.get(2).version.equals("2.1.0")
+                && notes.get(3).version.equals("2.0.2")
+                && notes.get(4).version.equals("2.0.1")
+                && notes.get(5).version.equals("2.0.0")
+                && notes.get(6).version.equals("1.4.0-beta.7")
+                && notes.get(7).version.equals("1.4.0-beta.6")
+                && notes.get(8).version.equals("1.4.0-beta.5")
+                && notes.get(9).version.equals("1.4.0-beta.4")
+                && notes.get(10).version.equals("1.4.0-beta.3")
+                && notes.get(11).version.equals("1.4.0-beta.2")
+                && notes.get(12).version.equals("1.4.0-beta.1")
+                && notes.get(13).version.equals("1.3.7")
+                && notes.get(14).version.equals("1.3.6")
+                && notes.get(15).version.equals("1.3.5")
+                && notes.get(16).version.equals("1.3.4")
+                && notes.get(17).version.equals("1.3.3")
+                && notes.get(18).version.equals("1.3.2")
+                && notes.get(19).version.equals("1.3.1")
+                && notes.get(20).version.equals("1.3")
+                && notes.get(21).version.equals("1.2.1")
+                && notes.get(22).version.equals("1.2")
+                && notes.get(23).version.equals("1.1-pre")
+                && notes.get(24).version.equals("1.0")
+                && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty()
+                && !notes.get(4).ja.isEmpty() && !notes.get(4).en.isEmpty(),
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("2.1.1")
-                && ReleaseNotes.VERSION_CODE == 38
+                && ReleaseNotes.VERSION_NAME.equals("2.2.0")
+                && ReleaseNotes.VERSION_CODE == 39
+                && ReleaseNotes.text(false).contains("v2.2.0")
                 && ReleaseNotes.text(false).contains("v2.1.1")
                 && ReleaseNotes.text(false).contains("v2.0.0")
                 && ReleaseNotes.text(false).contains("v1.4.0-beta.7")
@@ -2670,6 +2672,131 @@ public class TestMain {
             check("pickle-negative-long", pklBadRejected, "");
         } catch (Exception e) {
             check("pickle-negative-long", false, String.valueOf(e));
+        }
+
+
+        // ---- SynSpace APIクライアント純ロジック ----
+        try {
+            check("synspace-url-normalize",
+                "http://100.93.193.75:8940".equals(
+                    SynSpace.normalizeBaseUrl("http://100.93.193.75:8940/"))
+                && "https://example.ts.net".equals(
+                    SynSpace.normalizeBaseUrl(
+                        "  https://example.ts.net///  "))
+                && "http://192.168.1.5:8940".equals(
+                    SynSpace.normalizeBaseUrl("192.168.1.5:8940"))
+                && "https://example.com/synspace".equals(
+                    SynSpace.normalizeBaseUrl(
+                        "https://example.com/synspace/?x=1")),
+                String.valueOf(SynSpace.normalizeBaseUrl(
+                    "https://example.ts.net///")));
+            check("synspace-url-invalid",
+                SynSpace.normalizeBaseUrl("") == null
+                && SynSpace.normalizeBaseUrl(null) == null
+                && SynSpace.normalizeBaseUrl("ftp://example.com") == null
+                && SynSpace.normalizeBaseUrl("http://") == null
+                && SynSpace.normalizeBaseUrl(
+                    "http://user@example.com") == null
+                && SynSpace.normalizeBaseUrl(
+                    "http://example.com:99999") == null
+                && SynSpace.normalizeBaseUrl(
+                    "http://exa mple.com") == null,
+                "");
+            check("synspace-url-default",
+                SynSpace.DEFAULT_BASE_URL.equals(
+                    SynSpace.baseUrlOrDefault(""))
+                && SynSpace.DEFAULT_BASE_URL.equals(
+                    SynSpace.baseUrlOrDefault("not a url"))
+                && "https://example.ts.net".equals(
+                    SynSpace.baseUrlOrDefault("https://example.ts.net/")),
+                SynSpace.baseUrlOrDefault(""));
+            check("synspace-api-urls",
+                (SynSpace.DEFAULT_BASE_URL
+                    + "/api/songs?offset=50&limit=50").equals(
+                    SynSpace.songsUrl("", 50, 50))
+                && "https://h.example/api/songs/abc%2Fdef%20x/audio"
+                    .equals(SynSpace.audioUrl(
+                        "https://h.example/", "abc/def x"))
+                && "https://h.example/api/songs/id1/project".equals(
+                    SynSpace.projectUrl("https://h.example", "id1"))
+                && "https://h.example/api/songs/id1/like".equals(
+                    SynSpace.likeUrl("https://h.example", "id1"))
+                && "https://h.example/api/songs".equals(
+                    SynSpace.postSongUrl("https://h.example")),
+                SynSpace.audioUrl("https://h.example/", "abc/def x"));
+            SynSpace.SongList list = SynSpace.parseSongs(
+                "{\"songs\":["
+                + "{\"id\":\"a1\",\"title\":\"テスト曲\","
+                + "\"author\":\"クロワ\",\"likes\":3,"
+                + "\"created_at\":1766000000,\"has_project\":true},"
+                + "{\"id\":42,\"title\":\"\",\"author\":\"\","
+                + "\"likes\":0,\"created_at\":1766000000000,"
+                + "\"has_project\":false},"
+                + "{\"title\":\"idなし\",\"likes\":9},"
+                + "\"broken\"],\"total\":10}");
+            check("synspace-parse-songs",
+                list.songs.size() == 2 && list.total == 10
+                && "a1".equals(list.songs.get(0).id)
+                && "テスト曲".equals(list.songs.get(0).title)
+                && "クロワ".equals(list.songs.get(0).author)
+                && list.songs.get(0).likes == 3
+                && list.songs.get(0).hasProject
+                && list.songs.get(0).createdAtMs() == 1766000000000L
+                && "42".equals(list.songs.get(1).id)
+                && !list.songs.get(1).hasProject
+                && list.songs.get(1).createdAtMs() == 1766000000000L,
+                "size=" + list.songs.size() + " total=" + list.total);
+            SynSpace.SongList empty = SynSpace.parseSongs(
+                "{\"songs\":[],\"total\":0}");
+            check("synspace-parse-empty",
+                empty.songs.isEmpty() && empty.total == 0, "");
+            check("synspace-parse-like-error-id",
+                SynSpace.parseLikes("{\"likes\":7}") == 7
+                && "曲が見つかりません".equals(SynSpace.parseError(
+                    "{\"error\":\"曲が見つかりません\"}"))
+                && SynSpace.parseError("{}") == null
+                && SynSpace.parseError("not json") == null
+                && "xyz".equals(SynSpace.parseCreatedId(
+                    "{\"id\":\"xyz\"}"))
+                && "".equals(SynSpace.parseCreatedId("{}")),
+                "");
+            String postJson = SynSpace.buildPostJson(
+                "題\"名\n改行", "作\\者", "QUJD", "REVG");
+            check("synspace-post-json",
+                ("{\"title\":\"題\\\"名 改行\",\"author\":\"作\\\\者\","
+                    + "\"wav_base64\":\"QUJD\",\"sdp_base64\":\"REVG\"}")
+                    .equals(postJson),
+                postJson);
+            String postJsonNoSdp = SynSpace.buildPostJson(
+                "t", "a", "QUJD", null);
+            check("synspace-post-json-no-sdp",
+                "{\"title\":\"t\",\"author\":\"a\",\"wav_base64\":\"QUJD\"}"
+                    .equals(postJsonNoSdp)
+                && SynSpace.postJsonLength("t", "a", 3, 0)
+                    == postJsonNoSdp.getBytes("UTF-8").length
+                && SynSpace.postJsonLength("題", "作", 4, 3)
+                    == SynSpace.buildPostJson("題", "作", "QUJDRA==",
+                        "REVG").getBytes("UTF-8").length,
+                postJsonNoSdp);
+            check("synspace-base64-length",
+                SynSpace.base64Length(0) == 0
+                && SynSpace.base64Length(1) == 4
+                && SynSpace.base64Length(3) == 4
+                && SynSpace.base64Length(4) == 8
+                && SynSpace.base64Length(1024 * 1024)
+                    == ((1024 * 1024 + 2) / 3) * 4,
+                "");
+            java.util.LinkedHashSet<String> liked =
+                new java.util.LinkedHashSet<String>();
+            liked.add("a1"); liked.add("b2");
+            check("synspace-liked-roundtrip",
+                SynSpace.deserializeLiked(
+                    SynSpace.serializeLiked(liked)).equals(liked)
+                && SynSpace.deserializeLiked("").isEmpty()
+                && SynSpace.deserializeLiked(null).isEmpty(),
+                SynSpace.serializeLiked(liked));
+        } catch (Exception e) {
+            check("synspace-tests", false, String.valueOf(e));
         }
 
         System.out.println("ALL TESTS PASSED");

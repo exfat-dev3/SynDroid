@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 38;
-    public static final String VERSION_NAME = "2.1.1";
+    public static final int VERSION_CODE = 39;
+    public static final String VERSION_NAME = "2.2.0";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("2.2.0",
+            "・SynSpaceを追加: 作った歌を公開できる広場です。スタート画面の「SynSpace」からみんなの投稿を聞けます（一覧・再生/停止・いいね・プロジェクト(.sdp)を開く）。投稿はエディターの「その他」タブの「SynSpaceに投稿」から、タイトル・作者名を入れてWAV（と任意で.sdp）を送れます（進捗表示・キャンセル可）\n・SynSpaceのサーバーURLは設定で変更できます（デフォルトは開発者のサーバー）。投稿するとタイトル・作者名・WAV（と付けた場合は.sdp）がそのサーバーへ送られます。いいね済みは端末に記録して二重いいねを防ぎます",
+            "\u2022 Added SynSpace, a place to share your songs. Open SynSpace from the home screen to listen to everyone's posts (list, play/stop, like, and open the project .sdp). Post from Post to SynSpace in the editor's More tab with a title and author name; the WAV (and optionally the .sdp) is uploaded with progress and cancel\n\u2022 The SynSpace server URL can be changed in Settings (default: the developer's server). Posting sends the title, author name and WAV (plus the .sdp if included) to that server. Likes are remembered on your device to prevent double-liking"));
         list.add(new Entry("2.1.1",
             "・セキュリティ・安定性の修正: OTAアップデートはGitHub配下のURLからのみAPKをダウンロードし、サイズ上限と署名（同一パッケージ・同一署名）の事前検証を追加。共有プロバイダが共有フォルダ外のファイルを渡さないよう厳格化\n・不正・巨大ファイル対策: ZIP展開（.sdp/.sde/音源/ENUNU入れ子ZIP）、プロジェクトJSON、pickle（.pth）、ファイル読み込みに上限と境界チェックを追加し、壊れたファイルで落ちたりメモリを食い潰したりしないようにした。シンガーIDによるパス走査も防止\n・ハーモニー生成・エンジン聴き比べのレンダリング中に編集すると変更が消えることがある競合を修正（スナップショットで合成）",
             "\u2022 Security and stability fixes: OTA updates now only download APKs from GitHub URLs, with a download size cap and pre-install verification that the APK has the same package and signature. The share provider can no longer hand out files outside the share folder\n\u2022 Hardening against malformed or oversized files: size caps and bounds checks for ZIP extraction (.sdp/.sde/voicebanks/nested ENUNU ZIPs), project JSON, pickle (.pth) parsing, and file loading, so broken files cannot crash the app or exhaust memory. Path traversal via singer IDs is also blocked\n\u2022 Fixed a race where editing during harmony generation or engine comparison rendering could lose changes (rendering now uses a snapshot)"));

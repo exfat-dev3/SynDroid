@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  平文httpは SynSpace のデフォルトサーバー（100.93.193.75）だけ許可する。
+  OTA（GitHub）や、設定で変更した別のSynSpaceサーバーは https のみ。
+  デフォルトURLを Funnel の https に差し替えたら、この domain-config は
+  不要になる（残してもそのIPへのhttpだけが許可される）。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">100.93.193.75</domain>
+    </domain-config>
+</network-security-config>

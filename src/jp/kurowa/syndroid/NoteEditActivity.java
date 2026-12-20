@@ -5433,6 +5433,10 @@ public class NoteEditActivity extends Activity {
         moreButton(form, L("テンプレート保存", "Save Template"), 95);
         moreButton(form, L("テンプレート読み込み", "Load Template"), 96);
         moreButton(form, L("自動バックアップ", "Auto Backups"), 98);
+        omHeader(form, "SynSpace");
+        moreButton(form, L("🌐 SynSpaceに投稿…", "🌐 Post to SynSpace…"), 3124);
+        moreButton(form, L("🌐 SynSpaceを開く（みんなの曲）",
+            "🌐 Open SynSpace (shared songs)"), 3125);
         omHeader(form, L("表示", "Display"));
         Button themeBtn = btn(L("テーマ切替", "Switch Theme"),
             new View.OnClickListener() {
@@ -6830,6 +6834,14 @@ public class NoteEditActivity extends Activity {
             case 3121: showPracticeDialog(); break;
             case 3122: showPitchTrainingDialog(); break;
             case 3123: showDetailedStats(); break;
+            case 3124: showSynSpacePostDialog(); break;
+            case 3125: {
+                Intent i = new Intent(this, SynSpaceActivity.class);
+                startActivity(i);
+                overridePendingTransition(resId("anim", "slide_in_right"),
+                    resId("anim", "slide_out_left"));
+                break;
+            }
         }
     }
     byte[] safeSdpBytes() {
@@ -7167,6 +7179,110 @@ public class NoteEditActivity extends Activity {
             })
             .setNegativeButton(Strings.cancel, null).create();
         showAnimated(d);
+    }
+    /** SynSpaceへ現在のプロジェクトを投稿（タイトル・作者名入力→WAV書き出し→送信） */
+    void showSynSpacePostDialog() {
+        if (notes.isEmpty()) {
+            toastError(L("ノートがありません。先に曲を作ってください",
+                "No notes yet. Make a song first"));
+            return;
+        }
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), dp(8));
+        TextView titleLabel = label(L("タイトル", "Title"));
+        form.addView(titleLabel);
+        final EditText titleIn = new EditText(this);
+        styleInput(titleIn);
+        titleIn.setText(projectName);
+        titleIn.setSelectAllOnFocus(true);
+        form.addView(titleIn);
+        TextView authorLabel = label(L("作者名", "Author"));
+        authorLabel.setPadding(0, dp(12), 0, 0);
+        form.addView(authorLabel);
+        final EditText authorIn = new EditText(this);
+        styleInput(authorIn);
+        String author0 = metaAuthor != null && !metaAuthor.isEmpty()
+            ? metaAuthor : SynSpaceUi.savedAuthor(this);
+        authorIn.setText(author0);
+        authorIn.setHint(L("名前（空欄でもOK）", "Your name (optional)"));
+        form.addView(authorIn);
+        final CheckBox includeSdp = new CheckBox(this);
+        includeSdp.setText(L("プロジェクト（.sdp）も付ける"
+                + "（聞いた人が開いて編集できます）",
+            "Include the project (.sdp) so listeners can open it"));
+        includeSdp.setChecked(true);
+        includeSdp.setPadding(0, dp(12), 0, 0);
+        form.addView(includeSdp);
+        TextView note = new TextView(this);
+        note.setTextSize(12);
+        note.setPadding(0, dp(8), 0, 0);
+        note.setText(L("タイトル・作者名・WAV"
+                + "（と付けた場合は.sdp）がSynSpaceサーバー（"
+                + SynSpaceUi.baseUrl(this) + "）へ送られます。",
+            "The title, author name and WAV (plus the .sdp if included) "
+                + "will be sent to the SynSpace server ("
+                + SynSpaceUi.baseUrl(this) + ")."));
+        form.addView(note);
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("🌐 SynSpaceに投稿", "🌐 Post to SynSpace"))
+            .setView(form)
+            .setPositiveButton(L("投稿する", "Post"),
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dlg, int w) {
+                        String title = titleIn.getText().toString().trim();
+                        if (title.isEmpty()) title = projectName;
+                        String author = authorIn.getText().toString().trim();
+                        postToSynSpace(title, author,
+                            includeSdp.isChecked());
+                    }
+                })
+            .setNegativeButton(Strings.cancel, null)
+            .create();
+        showAnimated(d);
+    }
+    void postToSynSpace(final String title, final String author,
+                         final boolean includeSdp) {
+        setStatus(L("投稿用にWAVを書き出しています…",
+            "Rendering WAV for posting…"));
+        final RenderDialog renderDialog = new RenderDialog();
+        renderDialog.begin();
+        // レンダリング中に編集されても投稿内容がぶれないよう先に確定
+        final byte[] sdpBytes = includeSdp ? safeSdpBytes() : null;
+        new Thread(new Runnable() { public void run() {
+            try {
+                double[] mono = renderSong(renderDialog);
+                for (int i = 0; i < mono.length; i++)
+                    mono[i] *= mixer.vocalVol;
+                double[][] stereo = Fx.process(mono, FaveEngine.SR, fx);
+                stereo = applyAccompAndMaster(stereo);
+                final byte[] wav =
+                    Voicebank.encodeWavStereo(stereo[0], stereo[1]);
+                renderDialog.finish();
+                if (wav.length > 100L * 1024 * 1024) {
+                    toastError(L("曲が長すぎて投稿できません（WAV 100MB超）",
+                        "Song too long to post (WAV over 100 MB)"));
+                    return;
+                }
+                runOnUiThread(new Runnable() { public void run() {
+                    SynSpaceUi.postWithProgress(NoteEditActivity.this,
+                        title, author, wav,
+                        sdpBytes != null && sdpBytes.length > 0
+                            ? sdpBytes : null,
+                        new Runnable() { public void run() {
+                            setStatus(L("SynSpaceに投稿しました: ",
+                                "Posted to SynSpace: ") + title);
+                        } });
+                } });
+            } catch (RenderCancelled e) {
+                renderDialog.finish();
+                setStatus(Strings.renderCancelled);
+            } catch (final Exception e) {
+                renderDialog.finish();
+                toastError(L("投稿用のWAVを作れませんでした: ",
+                    "Could not render WAV for posting: ") + errMsg(e));
+            }
+        } }).start();
     }
     void shareWav() {
         setStatus(Strings.exportingWav);

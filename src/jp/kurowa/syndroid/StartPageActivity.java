@@ -168,6 +168,29 @@ public class StartPageActivity extends Activity {
         sampleLp.topMargin = dp(12);
         body.addView(sampleBtn, sampleLp);
 
+        Button synSpaceBtn = new Button(this);
+        synSpaceBtn.setText(Strings.en
+            ? "🌐 SynSpace (listen to shared songs)"
+            : "🌐 SynSpace（みんなの曲を聞く）");
+        synSpaceBtn.setAllCaps(false);
+        synSpaceBtn.setTextSize(16);
+        synSpaceBtn.setContentDescription(synSpaceBtn.getText());
+        synSpaceBtn.setPadding(dp(20), dp(10), dp(20), dp(10));
+        synSpaceBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                Intent i = new Intent(StartPageActivity.this,
+                    SynSpaceActivity.class);
+                startActivity(i);
+                overridePendingTransition(resId("anim", "slide_in_right"),
+                    resId("anim", "slide_out_left"));
+            }
+        });
+        LinearLayout.LayoutParams lsLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT);
+        lsLp.topMargin = dp(12);
+        body.addView(synSpaceBtn, lsLp);
+
         LinearLayout helpRow = new LinearLayout(this);
         helpRow.setOrientation(LinearLayout.HORIZONTAL);
         Button tutorialBtn = new Button(this);
@@ -1007,6 +1030,28 @@ public class StartPageActivity extends Activity {
             : "確認先はGitHub Releasesのみで、個人情報は送信しません。");
         updateNote.setTextSize(12);
         form.addView(updateNote);
+
+        // SynSpace（曲の公開広場）
+        form.addView(sectionLabel("SynSpace"));
+        Button synSpaceSettingsBtn = new Button(this);
+        synSpaceSettingsBtn.setText(Strings.en
+            ? "SynSpace Server URL…" : "SynSpaceサーバーURL…");
+        synSpaceSettingsBtn.setAllCaps(false);
+        synSpaceSettingsBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                SynSpaceUi.showServerSettings(
+                    StartPageActivity.this, null);
+            }
+        });
+        form.addView(synSpaceSettingsBtn);
+        TextView synSpaceNote = new TextView(this);
+        synSpaceNote.setText(Strings.en
+            ? "Posting sends the title, author name, WAV (and the "
+                + "project .sdp if included) to the SynSpace server."
+            : "投稿するとタイトル・作者名・WAV（と付けた場合は.sdp）が"
+                + "SynSpaceサーバーへ送られます。");
+        synSpaceNote.setTextSize(12);
+        form.addView(synSpaceNote);
 
         // リリースノート
         form.addView(sectionLabel(Strings.releaseNotes));

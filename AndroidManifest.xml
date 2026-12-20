@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="jp.kurowa.syndroid" android:versionCode="38" android:versionName="2.1.1">
+    package="jp.kurowa.syndroid" android:versionCode="39" android:versionName="2.2.0">
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
-    <!-- OTAアップデート確認（GitHub Releases API）とAPKダウンロードのみに使用 -->
+    <!-- OTAアップデート確認（GitHub Releases API）/APKダウンロードと、
+         SynSpace（曲の投稿・一覧・再生・いいね）に使用 -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
@@ -13,7 +14,8 @@
         android:theme="@style/SynDroidTheme"
         android:allowBackup="true"
         android:largeHeap="true"
-        android:usesCleartextTraffic="false">
+        android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/network_security_config">
         <activity android:name=".StartPageActivity" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|fontScale|uiMode|locale|layoutDirection|touchscreen|navigation">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -23,6 +25,7 @@
                 android:resource="@xml/shortcuts"/>
         </activity>
         <activity android:name=".NoteEditActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|fontScale|uiMode|locale|layoutDirection|touchscreen|navigation"/>
+        <activity android:name=".SynSpaceActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|fontScale|uiMode|locale|layoutDirection|touchscreen|navigation"/>
         <activity android:name=".SingerMakerActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|fontScale|uiMode|locale|layoutDirection|touchscreen|navigation"/>
     <provider android:name=".ShareProvider"
             android:authorities="jp.kurowa.syndroid.share"

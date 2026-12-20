@@ -1,0 +1,1 @@
+Security and stability fixes. OTA updates now only download APKs from GitHub, with a size cap and signature pre-verification. Added caps and bounds checks so malformed or oversized files (ZIP/project/pickle) cannot crash the app or exhaust memory, and fixed a race where edits during harmony rendering could be lost.
