@@ -521,6 +521,9 @@ public class NoteEditActivity extends Activity {
     double snapGrid = 0.25;        // スナップ単位（拍）: 1 / 0.5 / 0.25 / 0=なし
     boolean autosaveRestorePending = false;  // 自動保存からの復元中
     boolean autoPostSynSpace = false;  // 一覧画面から投稿（読込後に投稿ダイアログ）
+    // Gemini作曲の会話履歴（画面を閉じても引き継ぐ。保存はしない）
+    final List<GeminiCompose.Message> geminiHistory =
+        new ArrayList<GeminiCompose.Message>();
     volatile int lastMissingCount = 0;  // 直近レンダリングで無音になったノート数
     Params pendingSdeParams;       // 開発者GUIから.sde書き出しへ渡す値
     final Map<String,double[]> builtinCache = new HashMap<String,double[]>();
@@ -3350,18 +3353,26 @@ public class NoteEditActivity extends Activity {
                     cv.drawRoundRect(new RectF(x + 2, y + 2,
                         x + w - 2, y + Math.max(3, ch * 0.38f)), 5, 5, paint);
                 }
-                paint.setTextSize((float)(Math.max(dp(11), Math.min(dp(15), ch * 0.85f)) * lyricTextScale));
+                // 歌詞はノートの中に描く（v2.4.0）。短いノートでは
+                // ノート幅に収まるよう文字を縮め、はみ出しはクリップ。
                 paint.setTypeface(Typeface.DEFAULT_BOLD);
-                if (sounding) {
-                    paint.setColor(0xFFFFFFFF);
-                    cv.drawText(n.lyric, x + 6, y + ch * 0.78f, paint);
-                } else if (y - rh > dp(14)) {
-                    paint.setColor(darkTheme() ? 0xFFFFFFFF : 0xFF263238);
-                    cv.drawText(n.lyric, x + dp(3), y - dp(2), paint);
-                } else {
-                    paint.setColor(0xFFFFFFFF);
-                    cv.drawText(n.lyric, x + 6, y + ch * 0.78f, paint);
+                float lyricSize = (float)(Math.max(dp(11),
+                    Math.min(dp(15), ch * 0.85f)) * lyricTextScale);
+                paint.setTextSize(lyricSize);
+                float lyricW = paint.measureText(n.lyric);
+                float availW = Math.max(dp(8), w - dp(14));
+                if (lyricW > availW && lyricW > 0) {
+                    lyricSize = Math.max(dp(7), lyricSize * availW / lyricW);
+                    paint.setTextSize(lyricSize);
                 }
+                paint.setColor(0xFFFFFFFF);
+                paint.setShadowLayer(dp(1), 0, dp(1), 0x88000000);
+                cv.save();
+                cv.clipRect(x + 1, y + 1, x + w - 1, y + ch - 1);
+                cv.drawText(n.lyric, x + dp(5),
+                    y + ch / 2f + lyricSize * 0.36f, paint);
+                cv.restore();
+                paint.clearShadowLayer();
                 paint.setTypeface(Typeface.DEFAULT);
                 // ハンドル（右端グリップ）
                 float hx = x + w - dp(8);
@@ -5588,6 +5599,11 @@ public class NoteEditActivity extends Activity {
         moreButton(form, L("テンプレート保存", "Save Template"), 95);
         moreButton(form, L("テンプレート読み込み", "Load Template"), 96);
         moreButton(form, L("自動バックアップ", "Auto Backups"), 98);
+        omHeader(form, L("AI", "AI"));
+        moreButton(form, L("🤖 Gemini作曲（対話式）…",
+            "🤖 Gemini Compose (chat)…"), 3126);
+        moreButton(form, L("🎤 AI Pitch（オフライン）…",
+            "🎤 AI Pitch (offline)…"), 3127);
         omHeader(form, "SynSpace");
         moreButton(form, L("🌐 SynSpaceに投稿…", "🌐 Post to SynSpace…"), 3124);
         moreButton(form, L("🌐 SynSpaceを開く（みんなの曲）",
@@ -7004,6 +7020,8 @@ public class NoteEditActivity extends Activity {
             case 3122: showPitchTrainingDialog(); break;
             case 3123: showDetailedStats(); break;
             case 3124: showSynSpacePostDialog(); break;
+            case 3126: showGeminiComposeDialog(); break;
+            case 3127: showAiPitchDialog(); break;
             case 3125: {
                 Intent i = new Intent(this, SynSpaceActivity.class);
                 startActivity(i);
@@ -7349,6 +7367,272 @@ public class NoteEditActivity extends Activity {
             .setNegativeButton(Strings.cancel, null).create();
         showAnimated(d);
     }
+    // ---------- Gemini作曲（対話式、SynSpaceサーバー経由） ----------
+    void showGeminiComposeDialog() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(16), dp(8), dp(16), dp(8));
+        TextView note = new TextView(this);
+        note.setTextSize(12);
+        note.setText(L(
+            "指示を送ると、Geminiがメロディ＋歌詞を作ってピアノロールに"
+                + "置きます。会話は引き継がれるので「もっと明るく」"
+                + "「サビだけ変えて」のような続き指示もできます。"
+                + "指示文と現在のノートがSynSpaceサーバー（"
+                + SynSpaceUi.baseUrl(this) + "）経由でGeminiへ送られます。"
+                + "置き換えはUndoで戻せます。",
+            "Describe what you want and Gemini will compose a melody with "
+                + "lyrics into the piano roll. The conversation continues, "
+                + "so follow-ups like \"brighter\" work. Your instruction "
+                + "and current notes are sent via the SynSpace server ("
+                + SynSpaceUi.baseUrl(this) + ") to Gemini. "
+                + "You can undo the replacement."));
+        form.addView(note);
+        final TextView log = new TextView(this);
+        log.setTextSize(13);
+        log.setPadding(dp(8), dp(8), dp(8), dp(8));
+        final ScrollView logScroll = new ScrollView(this);
+        logScroll.addView(log);
+        form.addView(logScroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(180)));
+        final EditText input = new EditText(this);
+        styleInput(input);
+        input.setHint(L("例: 明るいサビを8小節作って",
+            "e.g. Make a bright 8-bar chorus"));
+        form.addView(input);
+        final CheckBox appendBox = new CheckBox(this);
+        appendBox.setText(L("末尾に追加する（オフ＝全体を置き換え）",
+            "Append at the end (off = replace all)"));
+        form.addView(appendBox);
+        final Button sendBtn = btn(L("送信", "Send"), null);
+        form.addView(sendBtn, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+        final StringBuilder logText = new StringBuilder();
+        for (GeminiCompose.Message m : geminiHistory)
+            logText.append("user".equals(m.role)
+                ? L("あなた: ", "You: ") : "Gemini: ")
+                .append(m.text).append("\n\n");
+        log.setText(logText.toString());
+        sendBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                final String instruction =
+                    input.getText().toString().trim();
+                if (instruction.isEmpty()) return;
+                input.setText("");
+                sendBtn.setEnabled(false);
+                logText.append(L("あなた: ", "You: "))
+                    .append(instruction).append("\n")
+                    .append(L("（作曲中…）", "(composing…)")).append("\n\n");
+                log.setText(logText.toString());
+                logScroll.post(new Runnable() { public void run() {
+                    logScroll.fullScroll(View.FOCUS_DOWN);
+                } });
+                geminiHistory.add(
+                    new GeminiCompose.Message("user", instruction));
+                final List<GeminiCompose.Message> historyCopy =
+                    new ArrayList<GeminiCompose.Message>(geminiHistory);
+                final List<GeminiCompose.GenNote> current =
+                    new ArrayList<GeminiCompose.GenNote>();
+                List<Note> sorted = new ArrayList<Note>(notes);
+                Collections.sort(sorted, new Comparator<Note>() {
+                    public int compare(Note a, Note b) {
+                        return Double.compare(a.beat, b.beat);
+                    }
+                });
+                for (Note n : sorted)
+                    current.add(new GeminiCompose.GenNote(
+                        n.beat, n.len, n.midi, n.lyric));
+                final double bpmNow = bpm();
+                final int bpbNow = beatsPerBar;
+                final boolean append = appendBox.isChecked();
+                new Thread(new Runnable() { public void run() {
+                    try {
+                        String json = GeminiCompose.buildRequestJson(
+                            historyCopy, bpmNow, bpbNow, current);
+                        final GeminiCompose.Result result =
+                            SynSpaceUi.compose(NoteEditActivity.this, json);
+                        runOnUiThread(new Runnable() { public void run() {
+                            sendBtn.setEnabled(true);
+                            String reply = result.reply.isEmpty()
+                                ? L("できました", "Done") : result.reply;
+                            geminiHistory.add(new GeminiCompose.Message(
+                                "model", reply));
+                            logText.append("Gemini: ").append(reply)
+                                .append("\n\n");
+                            log.setText(logText.toString());
+                            logScroll.post(new Runnable() {
+                                public void run() {
+                                    logScroll.fullScroll(View.FOCUS_DOWN);
+                                }
+                            });
+                            applyGeminiNotes(result, append);
+                        } });
+                    } catch (final Exception e) {
+                        runOnUiThread(new Runnable() { public void run() {
+                            sendBtn.setEnabled(true);
+                            logText.append(L("エラー: ", "Error: "))
+                                .append(errMsg(e)).append("\n\n");
+                            log.setText(logText.toString());
+                            toastError(L("Gemini作曲に失敗しました: ",
+                                "Gemini compose failed: ") + errMsg(e));
+                        } });
+                    }
+                } }).start();
+            }
+        });
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("🤖 Gemini作曲", "🤖 Gemini Compose"))
+            .setView(form)
+            .setNegativeButton(L("閉じる", "Close"), null)
+            .create();
+        showAnimated(d);
+    }
+
+    void applyGeminiNotes(GeminiCompose.Result result, boolean append) {
+        pushHistory();
+        double offset = 0;
+        if (append) {
+            for (Note n : notes)
+                offset = Math.max(offset, n.beat + n.len);
+        } else {
+            notes.clear();
+            selected = null;
+            multiSelection.clear();
+        }
+        for (GeminiCompose.GenNote g : result.notes) {
+            Note n = new Note(g.beat + offset, g.midi,
+                Lyrics.convertLyric(g.lyric, false));
+            n.len = g.len;
+            notes.add(n);
+        }
+        dirty = true;
+        scheduleAutosave();
+        updateSongInfo();
+        if (roll != null) roll.invalidate();
+        if (bendLane != null) bendLane.invalidate();
+        setStatus(L("Gemini作曲を配置しました（", "Gemini melody placed (")
+            + result.notes.size() + L("ノート、Undoで戻せます）",
+                " notes, undo to revert)"));
+    }
+
+    // ---------- AI Pitch（小型学習モデル、オフライン） ----------
+    void showAiPitchDialog() {
+        if (notes.isEmpty()) {
+            toastError(Strings.noNotes);
+            return;
+        }
+        final List<Note> targets = new ArrayList<Note>();
+        if (!multiSelection.isEmpty()) targets.addAll(multiSelection);
+        else if (selected != null) targets.add(selected);
+        else targets.addAll(notes);
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), dp(8));
+        TextView note = new TextView(this);
+        note.setTextSize(12);
+        note.setText(L(
+            "端末内の小型学習モデルで、しゃくり・ビブラート・フォール等の"
+                + "ピッチカーブを自動で付けます（通信なし）。"
+                + "対象: " + targets.size() + "ノート"
+                + (targets.size() == notes.size() ? "（全ノート）"
+                    : "（選択中）")
+                + "。生成カーブは手描きピッチとして編集でき、"
+                + "Undoで戻せます。",
+            "An on-device small learned model adds pitch curves "
+                + "(scoops, vibrato, falls) with no network. Target: "
+                + targets.size() + " notes"
+                + (targets.size() == notes.size() ? " (all)" : " (selected)")
+                + ". The curve stays editable; undo to revert."));
+        form.addView(note);
+        final Spinner presetSpin = new Spinner(this);
+        String[] names = Strings.en ? AiPitch.PRESET_NAMES_EN
+                                    : AiPitch.PRESET_NAMES_JA;
+        presetSpin.setAdapter(new ArrayAdapter<String>(this,
+            android.R.layout.simple_spinner_dropdown_item, names));
+        form.addView(presetSpin);
+        final TextView strengthLabel = label(L("強さ: 100%", "Strength: 100%"));
+        form.addView(strengthLabel);
+        final SeekBar strengthBar = new SeekBar(this);
+        strengthBar.setMax(150);
+        strengthBar.setProgress(100);
+        strengthBar.setOnSeekBarChangeListener(
+            new SeekBar.OnSeekBarChangeListener() {
+                public void onProgressChanged(SeekBar s, int p, boolean u) {
+                    strengthLabel.setText(L("強さ: ", "Strength: ") + p + "%");
+                }
+                public void onStartTrackingTouch(SeekBar s) {}
+                public void onStopTrackingTouch(SeekBar s) {}
+            });
+        form.addView(strengthBar);
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle(L("🎤 AI Pitch", "🎤 AI Pitch"))
+            .setView(form)
+            .setPositiveButton(L("適用", "Apply"),
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dlg, int w) {
+                        applyAiPitch(presetSpin.getSelectedItemPosition(),
+                            strengthBar.getProgress() / 100.0, targets);
+                    }
+                })
+            .setNegativeButton(Strings.cancel, null)
+            .create();
+        showAnimated(d);
+    }
+
+    void applyAiPitch(int preset, double strength, List<Note> targets) {
+        List<Note> sorted = new ArrayList<Note>(notes);
+        Collections.sort(sorted, new Comparator<Note>() {
+            public int compare(Note a, Note b) {
+                return Double.compare(a.beat, b.beat);
+            }
+        });
+        // フレーズ（間隔1拍未満でつながる塊）内の位置を求める
+        Map<Note, Double> phrasePos = new IdentityHashMap<Note, Double>();
+        int i = 0;
+        while (i < sorted.size()) {
+            int j = i;
+            while (j + 1 < sorted.size()
+                    && sorted.get(j + 1).beat
+                        - (sorted.get(j).beat + sorted.get(j).len) < 1.0)
+                j++;
+            for (int k = i; k <= j; k++)
+                phrasePos.put(sorted.get(k),
+                    j == i ? 0.0 : (double) (k - i) / (j - i));
+            i = j + 1;
+        }
+        pushHistory();
+        for (Note n : targets) {
+            int idx = sorted.indexOf(n);
+            Note prev = idx > 0 ? sorted.get(idx - 1) : null;
+            Note next = idx + 1 < sorted.size() ? sorted.get(idx + 1) : null;
+            int intervalPrev = prev == null ? 0 : n.midi - prev.midi;
+            int intervalNext = next == null ? 0 : next.midi - n.midi;
+            double gapPrev = prev == null ? 4
+                : Math.max(0, n.beat - (prev.beat + prev.len));
+            double gapNext = next == null ? 4
+                : Math.max(0, next.beat - (n.beat + n.len));
+            Double pp = phrasePos.get(n);
+            AiPitch.Result r = AiPitch.predict(preset, strength, bpm(),
+                n.len, n.midi, intervalPrev, intervalNext,
+                gapPrev, gapNext, pp == null ? 0 : pp.doubleValue());
+            n.bend.clear();
+            n.bend.addAll(r.bend);
+            n.vibrato.on = r.vibrato.on;
+            n.vibrato.depthCents = r.vibrato.depthCents;
+            n.vibrato.periodMs = r.vibrato.periodMs;
+            n.vibrato.startPct = r.vibrato.startPct;
+            n.vibrato.fadeInPct = r.vibrato.fadeInPct;
+            n.vibrato.fadeOutPct = r.vibrato.fadeOutPct;
+        }
+        dirty = true;
+        scheduleAutosave();
+        if (roll != null) roll.invalidate();
+        if (bendLane != null) bendLane.invalidate();
+        setStatus(L("AI Pitchを適用しました（", "AI Pitch applied (")
+            + targets.size() + L("ノート、Undoで戻せます）",
+                " notes, undo to revert)"));
+    }
+
     /** SynSpaceへ現在のプロジェクトを投稿（タイトル・作者名入力→WAV書き出し→送信） */
     void showSynSpacePostDialog() {
         if (notes.isEmpty()) {

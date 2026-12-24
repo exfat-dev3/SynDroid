@@ -1,0 +1,1 @@
+Lyrics are now drawn inside notes. Added Gemini Compose (chat, via the SynSpace server) to generate a melody with lyrics from your instructions, with follow-ups and undo. Added AI Pitch, an offline small learned model that adds Sad/Energetic/Cute/Robot pitch curves.

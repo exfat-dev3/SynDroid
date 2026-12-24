@@ -16,8 +16,12 @@ SynDroid は、ユーザーの個人情報を収集しません（SynSpaceへ投
 ## データの取り扱い
 
 - ネットワーク通信は、OTAアップデート確認（GitHub Releases API:
-  api.github.com）とAPKアセットのダウンロード、およびSynSpace
-  （曲の投稿・一覧・再生・いいね）です。アップデート確認では
+  api.github.com）とAPKアセットのダウンロード、SynSpace
+  （曲の投稿・一覧・再生・いいね）、およびGemini作曲です。
+  Gemini作曲では、入力した指示文と現在のノート（位置・長さ・
+  音程・歌詞）がSynSpaceサーバー経由でGoogleのGemini APIへ
+  送られます。個人を特定する情報は送りません。AI Pitchは
+  端末内モデルで動作し、通信しません。アップデート確認では
   個人情報は送信しません。自動確認は設定でOFFにできます。
   歌唱・編集・LineUnU等の機能はオフラインで動作します。
 - SynSpaceの通信先は、デフォルトでは開発者のSynSpaceサーバー
@@ -48,8 +52,12 @@ server you post to; see below).
   recording. Recordings are stored only in the app's private storage on
   your device and are never transmitted anywhere.
 - Network use is limited to OTA update checks (GitHub Releases API:
-  api.github.com), downloading the APK asset, and SynSpace (posting,
-  listing, playing and liking songs). Update checks send no personal
+  api.github.com), downloading the APK asset, SynSpace (posting,
+  listing, playing and liking songs), and Gemini Compose. For Gemini
+  Compose, your instruction text and current notes (position, length,
+  pitch, lyric) are sent via the SynSpace server to Google's Gemini
+  API. No personally identifying information is sent. AI Pitch runs
+  with an on-device model and uses no network. Update checks send no personal
   information and can be turned off in Settings. Singing, editing,
   LineUnU and other features work fully offline.
 - SynSpace talks to the developer's SynSpace server by default

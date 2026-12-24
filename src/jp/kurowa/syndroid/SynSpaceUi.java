@@ -543,6 +543,42 @@ public class SynSpaceUi {
         });
     }
 
+    /**
+     * Gemini作曲支援（サーバー経由）。APIキーはサーバー側 api.txt に
+     * あり、アプリには無い。送信開始後の失敗では別候補へ再送しない
+     * （Geminiの無料枠を二重に消費しないため）。
+     */
+    public static GeminiCompose.Result compose(Context c,
+            final String requestJson) throws Exception {
+        return withFallback(c, true, new Attempt<GeminiCompose.Result>() {
+            public GeminiCompose.Result run(String base, Phase phase)
+                    throws Exception {
+                HttpURLConnection conn = null;
+                try {
+                    conn = open(SynSpace.composeUrl(base), "POST");
+                    conn.setReadTimeout(90000);
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Type",
+                        "application/json; charset=utf-8");
+                    byte[] body = requestJson.getBytes("UTF-8");
+                    conn.setFixedLengthStreamingMode(body.length);
+                    conn.connect();
+                    phase.sent = true;
+                    OutputStream out = conn.getOutputStream();
+                    out.write(body);
+                    out.close();
+                    int code = conn.getResponseCode();
+                    if (code != 200 && code != 201)
+                        throw httpError(conn, code);
+                    return GeminiCompose.parseResponse(
+                        readText(conn.getInputStream(), MAX_JSON_BYTES));
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+        });
+    }
+
     public static void adminLogout(Context c, final String token) {
         try {
             withFallback(c, true, new Attempt<Boolean>() {

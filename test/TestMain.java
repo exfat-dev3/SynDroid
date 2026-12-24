@@ -1476,41 +1476,43 @@ public class TestMain {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
             // v1.3.7 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 28 && notes.get(0).version.equals("2.3.0")
-                && notes.get(1).version.equals("2.2.2")
-                && notes.get(2).version.equals("2.2.1")
-                && notes.get(3).version.equals("2.2.0")
-                && notes.get(4).version.equals("2.1.1")
-                && notes.get(5).version.equals("2.1.0")
-                && notes.get(6).version.equals("2.0.2")
-                && notes.get(7).version.equals("2.0.1")
-                && notes.get(8).version.equals("2.0.0")
-                && notes.get(9).version.equals("1.4.0-beta.7")
-                && notes.get(10).version.equals("1.4.0-beta.6")
-                && notes.get(11).version.equals("1.4.0-beta.5")
-                && notes.get(12).version.equals("1.4.0-beta.4")
-                && notes.get(13).version.equals("1.4.0-beta.3")
-                && notes.get(14).version.equals("1.4.0-beta.2")
-                && notes.get(15).version.equals("1.4.0-beta.1")
-                && notes.get(16).version.equals("1.3.7")
-                && notes.get(17).version.equals("1.3.6")
-                && notes.get(18).version.equals("1.3.5")
-                && notes.get(19).version.equals("1.3.4")
-                && notes.get(20).version.equals("1.3.3")
-                && notes.get(21).version.equals("1.3.2")
-                && notes.get(22).version.equals("1.3.1")
-                && notes.get(23).version.equals("1.3")
-                && notes.get(24).version.equals("1.2.1")
-                && notes.get(25).version.equals("1.2")
-                && notes.get(26).version.equals("1.1-pre")
-                && notes.get(27).version.equals("1.0")
-                && !notes.get(4).ja.isEmpty() && !notes.get(4).en.isEmpty()
-                && !notes.get(7).ja.isEmpty() && !notes.get(7).en.isEmpty(),
+                notes.size() == 29 && notes.get(0).version.equals("2.4.0")
+                && notes.get(1).version.equals("2.3.0")
+                && notes.get(2).version.equals("2.2.2")
+                && notes.get(3).version.equals("2.2.1")
+                && notes.get(4).version.equals("2.2.0")
+                && notes.get(5).version.equals("2.1.1")
+                && notes.get(6).version.equals("2.1.0")
+                && notes.get(7).version.equals("2.0.2")
+                && notes.get(8).version.equals("2.0.1")
+                && notes.get(9).version.equals("2.0.0")
+                && notes.get(10).version.equals("1.4.0-beta.7")
+                && notes.get(11).version.equals("1.4.0-beta.6")
+                && notes.get(12).version.equals("1.4.0-beta.5")
+                && notes.get(13).version.equals("1.4.0-beta.4")
+                && notes.get(14).version.equals("1.4.0-beta.3")
+                && notes.get(15).version.equals("1.4.0-beta.2")
+                && notes.get(16).version.equals("1.4.0-beta.1")
+                && notes.get(17).version.equals("1.3.7")
+                && notes.get(18).version.equals("1.3.6")
+                && notes.get(19).version.equals("1.3.5")
+                && notes.get(20).version.equals("1.3.4")
+                && notes.get(21).version.equals("1.3.3")
+                && notes.get(22).version.equals("1.3.2")
+                && notes.get(23).version.equals("1.3.1")
+                && notes.get(24).version.equals("1.3")
+                && notes.get(25).version.equals("1.2.1")
+                && notes.get(26).version.equals("1.2")
+                && notes.get(27).version.equals("1.1-pre")
+                && notes.get(28).version.equals("1.0")
+                && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
+                && !notes.get(5).ja.isEmpty() && !notes.get(5).en.isEmpty(),
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("2.3.0")
-                && ReleaseNotes.VERSION_CODE == 42
+                && ReleaseNotes.VERSION_NAME.equals("2.4.0")
+                && ReleaseNotes.VERSION_CODE == 43
+                && ReleaseNotes.text(false).contains("v2.4.0")
                 && ReleaseNotes.text(false).contains("v2.3.0")
                 && ReleaseNotes.text(false).contains("v2.2.2")
                 && ReleaseNotes.text(false).contains("v2.2.1")
@@ -3006,6 +3008,87 @@ public class TestMain {
                     && Sde.builtinFsyn().isBuiltin()
                     && Sde.builtinFsyn().isFsyn(),
                     back230.engineId);
+            }
+
+            // v2.4.0 Gemini作曲: リクエスト生成と応答検証
+            {
+                List<GeminiCompose.Message> msgs =
+                    new ArrayList<GeminiCompose.Message>();
+                msgs.add(new GeminiCompose.Message("user", "明るいサビ作って"));
+                msgs.add(new GeminiCompose.Message("model", "できました"));
+                msgs.add(new GeminiCompose.Message("user", "もっと明るく"));
+                List<GeminiCompose.GenNote> cur240 =
+                    new ArrayList<GeminiCompose.GenNote>();
+                cur240.add(new GeminiCompose.GenNote(0, 1, 60, "あ"));
+                String req = GeminiCompose.buildRequestJson(msgs, 120, 4, cur240);
+                check("gemini-request",
+                    req.indexOf("\"role\":\"user\"") >= 0
+                    && req.indexOf("もっと明るく") >= 0
+                    && req.indexOf("\"current_notes\"") >= 0
+                    && req.indexOf("\"midi\":60") >= 0, req);
+                GeminiCompose.Result gr = GeminiCompose.parseResponse(
+                    "{\"reply\":\"はい\",\"notes\":[{\"beat\":0,\"len\":1,"
+                    + "\"midi\":60,\"lyric\":\"あ\"},{\"beat\":1,\"len\":0.5,"
+                    + "\"midi\":62,\"lyric\":\"い\"}]}");
+                check("gemini-parse-ok",
+                    gr.notes.size() == 2 && gr.notes.get(1).midi == 62
+                    && "はい".equals(gr.reply), gr.reply);
+                String[] bad240 = {
+                    "{\"notes\":[]}",
+                    "{\"notes\":[{\"beat\":0,\"len\":1,\"midi\":200,\"lyric\":\"あ\"}]}",
+                    "{\"notes\":[{\"beat\":0,\"len\":99,\"midi\":60,\"lyric\":\"あ\"}]}",
+                    "{\"notes\":[{\"beat\":0,\"len\":2,\"midi\":60,\"lyric\":\"あ\"},"
+                        + "{\"beat\":1,\"len\":1,\"midi\":62,\"lyric\":\"い\"}]}",
+                    "{\"notes\":[{\"beat\":0,\"len\":1,\"midi\":60,\"lyric\":\"\"}]}",
+                    "{\"notes\":[{\"beat\":1e999,\"len\":1,\"midi\":60,\"lyric\":\"あ\"}]}",
+                };
+                boolean allBad = true;
+                for (String b : bad240) {
+                    try {
+                        GeminiCompose.parseResponse(b);
+                        allBad = false;
+                    } catch (Exception expected) {
+                    }
+                }
+                check("gemini-parse-rejects", allBad, "");
+                check("gemini-compose-url",
+                    SynSpace.composeUrl("https://example.com")
+                        .equals("https://example.com/api/compose"), "");
+            }
+            // v2.4.0 AI Pitch: プリセットごとの傾向と妥当性
+            {
+                AiPitch.Result sad = AiPitch.predict(0, 1.0, 120, 2.0, 60,
+                    0, -2, 4, 4, 1.0);
+                AiPitch.Result robot = AiPitch.predict(3, 1.0, 120, 2.0, 60,
+                    0, -2, 4, 4, 1.0);
+                AiPitch.Result cute = AiPitch.predict(2, 1.0, 120, 1.0, 72,
+                    2, 2, 0, 0, 0.5);
+                double sadMax = 0, robotMax = 0;
+                boolean sorted = true;
+                double prevRatio = -1;
+                for (PitchCurve.BendPoint bp : sad.bend) {
+                    sadMax = Math.max(sadMax, Math.abs(bp.cents));
+                    if (bp.ratio < prevRatio) sorted = false;
+                    prevRatio = bp.ratio;
+                }
+                for (PitchCurve.BendPoint bp : robot.bend)
+                    robotMax = Math.max(robotMax, Math.abs(bp.cents));
+                check("aipitch-bend-shape",
+                    sad.bend.size() >= 8 && sorted && sadMax <= 550
+                    && sadMax > 30, "sadMax=" + sadMax);
+                check("aipitch-robot-flat",
+                    robotMax < sadMax && !robot.vibrato.on,
+                    "robotMax=" + robotMax + " sadMax=" + sadMax);
+                check("aipitch-long-vibrato", sad.vibrato.on,
+                    "depth=" + sad.vibrato.depthCents);
+                AiPitch.Result shortNote = AiPitch.predict(1, 1.0, 120,
+                    0.25, 60, 0, 0, 0, 0, 0.5);
+                check("aipitch-short-no-vibrato", !shortNote.vibrato.on,
+                    "depth=" + shortNote.vibrato.depthCents);
+                check("aipitch-presets",
+                    AiPitch.PRESET_NAMES_JA.length == 4
+                    && AiPitch.PRESET_NAMES_EN.length == 4
+                    && cute.bend.size() >= 8, "");
             }
         } catch (Exception e) {
             check("synspace-tests", false, String.valueOf(e));

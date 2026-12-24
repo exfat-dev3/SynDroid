@@ -548,9 +548,18 @@ public class Beta {
                  + "startup (once a day; can be turned off in Settings) "
                  + "and from the Check for Updates button. If a new "
                  + "version exists, it can download the APK and install "
-                 + "it. That check and download are the only network use; "
-                 + "no personal information is sent, and singing/editing "
-                 + "works fully offline."}
+                 + "it. Network use is that check/download, SynSpace, "
+                 + "and Gemini Compose (below); no personal information "
+                 + "is sent, and singing/editing works fully offline."},
+                {"What are Gemini Compose and AI Pitch?",
+                 "Gemini Compose (More tab > AI) sends your instruction "
+                 + "and current notes via the SynSpace server to Gemini "
+                 + "and places the generated melody with lyrics. The "
+                 + "chat continues, so follow-ups work. If the server "
+                 + "has no API key configured, it shows an error. "
+                 + "AI Pitch is an on-device small learned model that "
+                 + "adds pitch curves offline; it was trained on "
+                 + "rule-generated expressive curves, not real singing."}
             };
         }
         return new String[][] {
@@ -590,8 +599,16 @@ public class Beta {
              "起動時（1日1回まで、設定でOFF可）と「アップデートを確認」"
              + "ボタンでGitHub Releasesの最新版を確認し、新版があればAPKを"
              + "ダウンロードしてインストールできます。通信はその確認と"
-             + "ダウンロードだけで、個人情報は送信しません。歌唱・編集は"
-             + "オフラインで動きます。"}
+             + "ダウンロード、SynSpace、Gemini作曲（下記）だけで、"
+             + "個人情報は送信しません。歌唱・編集はオフラインで動きます。"},
+            {"Gemini作曲とAI Pitchとは何ですか？",
+             "Gemini作曲（その他タブ「AI」）は、指示文と現在のノートを"
+             + "SynSpaceサーバー経由でGeminiへ送り、生成された"
+             + "メロディ＋歌詞を配置します。会話が引き継がれるので"
+             + "続き指示もできます。サーバーにAPIキーが未設定の場合は"
+             + "エラーが表示されます。AI Pitchは端末内の小型学習モデルで"
+             + "オフラインでピッチカーブを付ける機能です。教師データは"
+             + "ルール生成の表現カーブで、実歌唱データではありません。"}
         };
     }
 }

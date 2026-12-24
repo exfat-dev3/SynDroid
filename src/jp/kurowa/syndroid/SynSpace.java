@@ -226,6 +226,9 @@ public class SynSpace {
         return baseUrlOrDefault(base) + "/api/songs/"
             + encodeSegment(id) + "/project";
     }
+    public static String composeUrl(String base) {
+        return baseUrlOrDefault(base) + "/api/compose";
+    }
     public static String adminLoginUrl(String base) {
         return baseUrlOrDefault(base) + "/api/admin/login";
     }

@@ -8,8 +8,8 @@ import java.util.List;
  * 新しいバージョンが先頭。アプリのバージョン定数もここで一元管理する。
  */
 public class ReleaseNotes {
-    public static final int VERSION_CODE = 42;
-    public static final String VERSION_NAME = "2.3.0";
+    public static final int VERSION_CODE = 43;
+    public static final String VERSION_NAME = "2.4.0";
 
     public static class Entry {
         public final String version;
@@ -23,6 +23,9 @@ public class ReleaseNotes {
 
     public static List<Entry> all() {
         List<Entry> list = new ArrayList<Entry>();
+        list.add(new Entry("2.4.0",
+            "・ノートの歌詞をノートの上ではなく中に入れて表示するようにしました（短いノートでは文字が自動で縮みます）\n・Gemini作曲（対話式）を追加: その他タブの「AI」から、指示を送るとGeminiがメロディ＋歌詞を作ってピアノロールに置きます。会話は引き継がれるので「もっと明るく」等の続き指示もできます。全体置き換え/末尾追加を選べて、Undoで戻せます。指示文と現在のノートはSynSpaceサーバー経由でGeminiへ送られます（APIキーはサーバー側にあり、アプリにはありません。サーバー未設定・回数制限のときは理由を表示します）\n・AI Pitch（オフライン）を追加: 端末内の小型学習モデルで、切ない/元気/かわいい/ロボットのプリセットと強さ調整で、しゃくり・ビブラート・フォール等のピッチカーブを自動で付けます。通信なしで、生成カーブは手描きピッチとして編集でき、Undoで戻せます。モデルはルール生成の表現カーブを教師データとして学習したもので、実歌唱データで学習したものではありません",
+            "\u2022 Lyrics are now drawn inside notes instead of above them (text shrinks automatically on short notes)\n\u2022 Added Gemini Compose (chat): from AI in the More tab, describe what you want and Gemini composes a melody with lyrics into the piano roll. The conversation continues, so follow-ups like \"brighter\" work. Replace all or append, and undo to revert. Your instruction and current notes are sent via the SynSpace server to Gemini (the API key lives on the server, not in the app; if the server is not configured or rate-limited, the reason is shown)\n\u2022 Added AI Pitch (offline): a small on-device learned model adds pitch curves (scoops, vibrato, falls) with Sad/Energetic/Cute/Robot presets and strength control. No network needed; the curve stays editable and undoable. The model was trained on rule-generated expressive curves as teacher data, not on real singing data"));
         list.add(new Entry("2.3.0",
             "・新エンジン FSynEngine を追加: 速さ優先（解析結果キャッシュ＋軽量合成）で、フォルマント保持により音質も確保します。ツールメニューのエンジン選択や聴き比べから使えます\n・プロジェクトファイルの拡張子を .sdp から .sdpj に変更しました（Googleスライドとの被り回避）。旧 .sdp ファイルもそのまま読み込めます\n・SynSpace: 作者名が空欄でも投稿できるようになりました（anonymous表示）。一覧画面の「投稿」ボタンからも投稿できます。投稿曲に使っている歌声（音源名）が表示されます。管理ログイン（パスワード）で投稿の削除ができる管理モードを追加しました\n・再生ヘッドの動きをなめらかにしました（フレーム補間＋自動追従スクロールもなめらか）。再生中はヘッドが通過しているノートが赤く光ります。PCではCtrl+ホイールで時間軸、Alt+ホイールで音程軸をカーソル中心にズームできます",
             "\u2022 Added the new FSynEngine: speed-first (analysis cache + lightweight synthesis) with formant preservation for quality. Pick it in the Tools engine menu or engine comparison\n\u2022 Project files now use .sdpj instead of .sdp (to avoid clashing with Google Slides). Old .sdp files still open\n\u2022 SynSpace: you can now post with an empty author name (shown as anonymous), post from the Post button on the list screen, and see which voicebank each song uses. Added an admin mode (password login) to delete posts\n\u2022 Smoother playhead motion (per-frame interpolation and smooth auto-follow scrolling). The note under the playhead now glows red while playing. On PC, Ctrl+wheel zooms time and Alt+wheel zooms pitch around the cursor"));
