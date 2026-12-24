@@ -1476,43 +1476,44 @@ public class TestMain {
             List<ReleaseNotes.Entry> notes = ReleaseNotes.all();
             // v1.3.7 が先頭、旧バージョンの項目も残る
             check("release-notes-versions",
-                notes.size() == 29 && notes.get(0).version.equals("2.4.0")
-                && notes.get(1).version.equals("2.3.0")
-                && notes.get(2).version.equals("2.2.2")
-                && notes.get(3).version.equals("2.2.1")
-                && notes.get(4).version.equals("2.2.0")
-                && notes.get(5).version.equals("2.1.1")
-                && notes.get(6).version.equals("2.1.0")
-                && notes.get(7).version.equals("2.0.2")
-                && notes.get(8).version.equals("2.0.1")
-                && notes.get(9).version.equals("2.0.0")
-                && notes.get(10).version.equals("1.4.0-beta.7")
-                && notes.get(11).version.equals("1.4.0-beta.6")
-                && notes.get(12).version.equals("1.4.0-beta.5")
-                && notes.get(13).version.equals("1.4.0-beta.4")
-                && notes.get(14).version.equals("1.4.0-beta.3")
-                && notes.get(15).version.equals("1.4.0-beta.2")
-                && notes.get(16).version.equals("1.4.0-beta.1")
-                && notes.get(17).version.equals("1.3.7")
-                && notes.get(18).version.equals("1.3.6")
-                && notes.get(19).version.equals("1.3.5")
-                && notes.get(20).version.equals("1.3.4")
-                && notes.get(21).version.equals("1.3.3")
-                && notes.get(22).version.equals("1.3.2")
-                && notes.get(23).version.equals("1.3.1")
-                && notes.get(24).version.equals("1.3")
-                && notes.get(25).version.equals("1.2.1")
-                && notes.get(26).version.equals("1.2")
-                && notes.get(27).version.equals("1.1-pre")
-                && notes.get(28).version.equals("1.0")
-                && !notes.get(0).ja.isEmpty() && !notes.get(0).en.isEmpty()
-                && !notes.get(5).ja.isEmpty() && !notes.get(5).en.isEmpty(),
+                notes.size() == 30 && notes.get(0).version.equals("2.4.1")
+                && notes.get(1).version.equals("2.4.0")
+                && notes.get(2).version.equals("2.3.0")
+                && notes.get(3).version.equals("2.2.2")
+                && notes.get(4).version.equals("2.2.1")
+                && notes.get(5).version.equals("2.2.0")
+                && notes.get(6).version.equals("2.1.1")
+                && notes.get(7).version.equals("2.1.0")
+                && notes.get(8).version.equals("2.0.2")
+                && notes.get(9).version.equals("2.0.1")
+                && notes.get(10).version.equals("2.0.0")
+                && notes.get(11).version.equals("1.4.0-beta.7")
+                && notes.get(12).version.equals("1.4.0-beta.6")
+                && notes.get(13).version.equals("1.4.0-beta.5")
+                && notes.get(14).version.equals("1.4.0-beta.4")
+                && notes.get(15).version.equals("1.4.0-beta.3")
+                && notes.get(16).version.equals("1.4.0-beta.2")
+                && notes.get(17).version.equals("1.4.0-beta.1")
+                && notes.get(18).version.equals("1.3.7")
+                && notes.get(19).version.equals("1.3.6")
+                && notes.get(20).version.equals("1.3.5")
+                && notes.get(21).version.equals("1.3.4")
+                && notes.get(22).version.equals("1.3.3")
+                && notes.get(23).version.equals("1.3.2")
+                && notes.get(24).version.equals("1.3.1")
+                && notes.get(25).version.equals("1.3")
+                && notes.get(26).version.equals("1.2.1")
+                && notes.get(27).version.equals("1.2")
+                && notes.get(28).version.equals("1.1-pre")
+                && notes.get(29).version.equals("1.0")
+                && !notes.get(1).ja.isEmpty() && !notes.get(1).en.isEmpty()
+                && !notes.get(6).ja.isEmpty() && !notes.get(6).en.isEmpty(),
                 "entries=" + notes.size());
             check("release-notes-latest",
                 notes.get(0).version.equals(ReleaseNotes.VERSION_NAME)
-                && ReleaseNotes.VERSION_NAME.equals("2.4.0")
-                && ReleaseNotes.VERSION_CODE == 43
-                && ReleaseNotes.text(false).contains("v2.4.0")
+                && ReleaseNotes.VERSION_NAME.equals("2.4.1")
+                && ReleaseNotes.VERSION_CODE == 44
+                && ReleaseNotes.text(false).contains("v2.4.1")
                 && ReleaseNotes.text(false).contains("v2.3.0")
                 && ReleaseNotes.text(false).contains("v2.2.2")
                 && ReleaseNotes.text(false).contains("v2.2.1")
@@ -3089,6 +3090,24 @@ public class TestMain {
                     AiPitch.PRESET_NAMES_JA.length == 4
                     && AiPitch.PRESET_NAMES_EN.length == 4
                     && cute.bend.size() >= 8, "");
+                // v2.4.1: 前後文脈を使う predictPhrase と母音クラス
+                java.util.List<AiPitch.Ctx> phrase =
+                    new java.util.ArrayList<AiPitch.Ctx>();
+                phrase.add(new AiPitch.Ctx(1, 60, "あ", 4));
+                phrase.add(new AiPitch.Ctx(0.5, 64, "き", 0));
+                phrase.add(new AiPitch.Ctx(2, 67, "う", 0));
+                phrase.add(new AiPitch.Ctx(1, 65, "ん", 1));
+                java.util.List<AiPitch.Result> pr =
+                    AiPitch.predictPhrase(0, 1.0, 120, phrase);
+                boolean phraseOk = pr.size() == 4;
+                for (AiPitch.Result r : pr)
+                    if (r.bend.size() != AiPitch.BEND_RATIOS.length)
+                        phraseOk = false;
+                check("aipitch-phrase", phraseOk, "n=" + pr.size());
+                check("aipitch-vowel",
+                    AiPitch.vowelOf("あ") == 0 && AiPitch.vowelOf("き") == 1
+                    && AiPitch.vowelOf("ん") == 5
+                    && AiPitch.vowelOf("") == 6, "");
             }
         } catch (Exception e) {
             check("synspace-tests", false, String.valueOf(e));

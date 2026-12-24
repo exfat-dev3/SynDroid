@@ -301,7 +301,8 @@ public class Strings {
                 + "第二の内蔵エンジン TSURU は、tsuru の標準エンジン構成に基づくWORLD方式"
                 + "（F0・スペクトル包絡・非周期性指標によるボコーダ合成、WORLD: Masanori Morise）の純Java実装です。\n"
                 + "第三の内蔵エンジン FSynEngine は速さ優先（解析キャッシュ＋軽量合成、フォルマント保持）です。\n"
-                + "エンジンは .sde ファイルで追加できます（type: lisyn、パラメータはTSURU/FSynEngineにも適用可）。";
+                + "エンジンは .sde ファイルで追加できます（type: lisyn、パラメータはTSURU/FSynEngineにも適用可）。\n"
+                + "AI Pitchのモデルは VOICEVOX:波音リツ の歌唱教師ピッチカーブを教師データとして学習しました。";
             propsTitle = "ノートプロパティ"; pitch = "音程";
             lengthBeats = "長さ（拍）"; flagsHint2 = "例 g-20B70";
             intensity = "音量/強さ"; modulation = "モジュレーション";
@@ -468,7 +469,8 @@ public class Strings {
                 + "The third built-in engine, FSynEngine, is speed-first "
                 + "(analysis cache + lightweight synthesis, formant-preserving).\n"
                 + "Engines can be added as .sde files (type: lisyn; "
-                + "their parameters can also be applied to TSURU/FSynEngine).";
+                + "their parameters can also be applied to TSURU/FSynEngine).\n"
+                + "The AI Pitch model was trained on VOICEVOX:Namine Ritsu singing-teacher pitch curves.";
             propsTitle = "Note Properties"; pitch = "Pitch";
             lengthBeats = "Length (beats)"; flagsHint2 = "e.g. g-20B70";
             intensity = "Intensity"; modulation = "Modulation";

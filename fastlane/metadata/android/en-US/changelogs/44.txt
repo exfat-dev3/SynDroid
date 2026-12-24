@@ -1,0 +1,1 @@
+Replaced the AI Pitch model: it is now trained on VOICEVOX singing-teacher (Namine Ritsu) pitch curves instead of rule-generated curves, and uses surrounding notes and the lyric vowel as context (VOICEVOX:Namine Ritsu).

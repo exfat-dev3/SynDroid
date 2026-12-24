@@ -7531,14 +7531,16 @@ public class NoteEditActivity extends Activity {
         TextView note = new TextView(this);
         note.setTextSize(12);
         note.setText(L(
-            "端末内の小型学習モデルで、しゃくり・ビブラート・フォール等の"
-                + "ピッチカーブを自動で付けます（通信なし）。"
+            "端末内の小型学習モデル（VOICEVOX歌唱教師のピッチカーブで学習）で、"
+                + "しゃくり・ビブラート・フォール等のピッチカーブを"
+                + "自動で付けます（通信なし）。"
                 + "対象: " + targets.size() + "ノート"
                 + (targets.size() == notes.size() ? "（全ノート）"
                     : "（選択中）")
                 + "。生成カーブは手描きピッチとして編集でき、"
                 + "Undoで戻せます。",
-            "An on-device small learned model adds pitch curves "
+            "An on-device small learned model (trained on VOICEVOX "
+                + "singing-teacher pitch curves) adds pitch curves "
                 + "(scoops, vibrato, falls) with no network. Target: "
                 + targets.size() + " notes"
                 + (targets.size() == notes.size() ? " (all)" : " (selected)")
@@ -7586,35 +7588,22 @@ public class NoteEditActivity extends Activity {
                 return Double.compare(a.beat, b.beat);
             }
         });
-        // フレーズ（間隔1拍未満でつながる塊）内の位置を求める
-        Map<Note, Double> phrasePos = new IdentityHashMap<Note, Double>();
-        int i = 0;
-        while (i < sorted.size()) {
-            int j = i;
-            while (j + 1 < sorted.size()
-                    && sorted.get(j + 1).beat
-                        - (sorted.get(j).beat + sorted.get(j).len) < 1.0)
-                j++;
-            for (int k = i; k <= j; k++)
-                phrasePos.put(sorted.get(k),
-                    j == i ? 0.0 : (double) (k - i) / (j - i));
-            i = j + 1;
+        // 全ノートを文脈として渡し、対象ノートにだけ結果を適用する
+        List<AiPitch.Ctx> ctx = new ArrayList<AiPitch.Ctx>();
+        for (int i = 0; i < sorted.size(); i++) {
+            Note n = sorted.get(i);
+            double gapPrev = i == 0 ? 4
+                : Math.max(0, n.beat
+                    - (sorted.get(i - 1).beat + sorted.get(i - 1).len));
+            ctx.add(new AiPitch.Ctx(n.len, n.midi, n.lyric, gapPrev));
         }
+        List<AiPitch.Result> results =
+            AiPitch.predictPhrase(preset, strength, bpm(), ctx);
         pushHistory();
         for (Note n : targets) {
             int idx = sorted.indexOf(n);
-            Note prev = idx > 0 ? sorted.get(idx - 1) : null;
-            Note next = idx + 1 < sorted.size() ? sorted.get(idx + 1) : null;
-            int intervalPrev = prev == null ? 0 : n.midi - prev.midi;
-            int intervalNext = next == null ? 0 : next.midi - n.midi;
-            double gapPrev = prev == null ? 4
-                : Math.max(0, n.beat - (prev.beat + prev.len));
-            double gapNext = next == null ? 4
-                : Math.max(0, next.beat - (n.beat + n.len));
-            Double pp = phrasePos.get(n);
-            AiPitch.Result r = AiPitch.predict(preset, strength, bpm(),
-                n.len, n.midi, intervalPrev, intervalNext,
-                gapPrev, gapNext, pp == null ? 0 : pp.doubleValue());
+            if (idx < 0) continue;
+            AiPitch.Result r = results.get(idx);
             n.bend.clear();
             n.bend.addAll(r.bend);
             n.vibrato.on = r.vibrato.on;

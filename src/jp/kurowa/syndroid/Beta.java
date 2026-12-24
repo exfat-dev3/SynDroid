@@ -559,7 +559,8 @@ public class Beta {
                  + "has no API key configured, it shows an error. "
                  + "AI Pitch is an on-device small learned model that "
                  + "adds pitch curves offline; it was trained on "
-                 + "rule-generated expressive curves, not real singing."}
+                 + "VOICEVOX singing-teacher (Namine Ritsu) pitch "
+                 + "curves as teacher data."}
             };
         }
         return new String[][] {
@@ -608,7 +609,7 @@ public class Beta {
              + "続き指示もできます。サーバーにAPIキーが未設定の場合は"
              + "エラーが表示されます。AI Pitchは端末内の小型学習モデルで"
              + "オフラインでピッチカーブを付ける機能です。教師データは"
-             + "ルール生成の表現カーブで、実歌唱データではありません。"}
+             + "VOICEVOX歌唱教師（波音リツ）のピッチカーブです。"}
         };
     }
 }
